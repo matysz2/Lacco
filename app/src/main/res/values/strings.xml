@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Lacco</string>
+    <string name="google_maps_key">TWÓJ_KLUCZ_API_TUTAJ</string>
+</resources>
