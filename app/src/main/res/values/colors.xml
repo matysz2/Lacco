@@ -10,10 +10,15 @@
     <color name="lacco_brand">#1A237E</color>
     <color name="result_highlight">#2E7D32</color>
 
-        <color name="dark_background">#121212</color>
-        <color name="dark_surface">#1E1E1E</color>
-        <color name="text_primary">#FFFFFF</color>
-        <color name="text_secondary">#B3FFFFFF</color>
-    <color name="red_stock_warning">#FF0000</color>
+    <color name="dark_background">#121212</color>
+    <color name="dark_surface">#1E1E1E</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#B3FFFFFF</color>
 
+    <color name="red_stock_warning">#FF0000</color>
+    <color name="status_nowe">#2196F3</color>
+    <color name="status_w_trakcie">#FF9800</color>
+    <color name="status_gotowe">#4CAF50</color>
+    <color name="status_anulowane">#F44336</color>
+    <color name="status_default">#888888</color>   `
 </resources>

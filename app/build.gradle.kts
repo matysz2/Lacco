@@ -1,11 +1,24 @@
+import java.util.Properties
+
 plugins {
-    alias(libs.plugins.android.application) apply true
-    alias(libs.plugins.kotlin.android) apply true
-    kotlin("plugin.serialization") version "1.9.22"
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    kotlin("plugin.serialization")
+    id("com.google.gms.google-services")
 }
+
 android {
     namespace = "com.example.lacco"
     compileSdk = 35
+
+    // --- PROFESJONALNY ODCZYT KLUCZY Z LOCAL.PROPERTIES ---
+    val localProperties = Properties()
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use {
+            localProperties.load(it)
+        }
+    }
 
     defaultConfig {
         applicationId = "com.example.lacco"
@@ -14,6 +27,13 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Pobranie kluczy (jeśli brak w pliku, wstawi pusty tekst)
+        val sUrl = localProperties.getProperty("SUPABASE_URL") ?: ""
+        val sKey = localProperties.getProperty("SUPABASE_KEY") ?: ""
+
+        buildConfigField("String", "SUPABASE_URL", "\"$sUrl\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"$sKey\"")
     }
 
     buildTypes {
@@ -37,48 +57,44 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true // KLUCZOWE: Umożliwia użycie BuildConfig w kodzie Kotlin
     }
 }
 
 dependencies {
+    // Podstawowe biblioteki Android
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.browser)
 
+    // Supabase i Ktor
     implementation(libs.supabase.auth)
     implementation(libs.supabase.postgrest)
+    implementation(libs.realtime.kt)
     implementation(libs.ktor.client.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+
+    // UI i UX
     implementation(libs.androidx.swiperefreshlayout)
 
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-
-    // Google Maps SDK
+    // Mapy i Lokalizacja
     implementation(libs.play.services.maps)
-
-    // Google Location Services (jeśli będziesz chciał pokazywać lokalizację handlowca)
     implementation(libs.play.services.location)
-
-    // KTX dla Map (ułatwia pisanie w Kotlinie - opcjonalne, ale zalecane)
     implementation(libs.maps.ktx)
-    implementation(libs.okhttp)
-    // Lifecycle Scope (już pewnie masz, ale upewnij się do obsługi Coroutines z mapą)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.osmdroid.android)
 
-    // Podstawowa biblioteka testowa
-    testImplementation(libs.junit)
-// Mockowanie obiektów (Mockk jest lepszy dla Kotlina niż Mockito)
-    testImplementation(libs.mockk)
-// Testowanie korutyn (jeśli używasz viewModelScope/lifecycleScope)
-    //noinspection NewerVersionAvailable
-    testImplementation(libs.kotlinx.coroutines.test)
-// Lepsze asercje (czytelniejsze błędy)
-    testImplementation(libs.truth)
-    implementation(libs.realtime.kt)
+    // Firebase (Powiadomienia)
+    implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
+    implementation("com.google.firebase:firebase-messaging-ktx")
 
+    // Testowanie
+    testImplementation(libs.junit)
+    testImplementation(libs.mockk)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.truth)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
 }

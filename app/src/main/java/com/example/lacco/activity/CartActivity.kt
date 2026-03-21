@@ -10,10 +10,11 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.lacco.R
 import com.example.lacco.adapter.CartAdapter
 import com.example.lacco.data.CartManager
-import com.example.lacco.internet.OrderItemRecord
 import com.example.lacco.internet.OrderRecord
+import com.example.lacco.internet.OrderItemRecord // Używamy tylko tej wersji
 import com.example.lacco.internet.SupabaseManager
 import kotlinx.coroutines.launch
+import kotlin.collections.map
 
 class CartActivity : AppCompatActivity() {
 
@@ -25,7 +26,6 @@ class CartActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_cart)
 
-        // Odbieramy dane przekazane przy otwieraniu koszyka
         selectedKlientId = intent.getStringExtra("KLIENT_ID")
         selectedKlientNazwa = intent.getStringExtra("KLIENT_NAZWA")
 
@@ -33,7 +33,6 @@ class CartActivity : AppCompatActivity() {
         setSupportActionBar(toolbar)
         supportActionBar?.apply {
             setDisplayHomeAsUpEnabled(true)
-            // Ustawiamy nazwę klienta w Toolbarze
             title = selectedKlientNazwa ?: "Nowe Zamówienie"
         }
 
@@ -43,6 +42,8 @@ class CartActivity : AppCompatActivity() {
         val etComment = findViewById<EditText>(R.id.etOrderComment)
 
         rv.layoutManager = LinearLayoutManager(this)
+
+        // Inicjalizacja adaptera
         adapter = CartAdapter(CartManager.items) { index ->
             CartManager.items.removeAt(index)
             adapter.notifyItemRemoved(index)
@@ -72,40 +73,47 @@ class CartActivity : AppCompatActivity() {
 
     private fun realizujWysylke(klientId: String, komentarz: String) {
         lifecycleScope.launch {
-            // Obliczamy sumę brutto
             val suma = CartManager.items.sumOf { it.ilosc * it.cenaZastosowana }
-
-            // Wewnątrz realizujWysylke w CartActivity
-            val idKlientaInt = selectedKlientId?.toIntOrNull() ?: 0
+            val idKlientaInt = klientId.toIntOrNull() ?: 0
 
             val order = OrderRecord(
-                klientId = idKlientaInt, // Przekazujemy Int
+                id = null,
+                klientId = idKlientaInt,
+                status = "NOWE",
                 sumaBrutto = suma,
                 uwagi = komentarz
             )
 
-            // Wewnątrz CartActivity.kt w metodzie realizujWysylke:
-            val items = CartManager.items.map {
-                OrderItemRecord(
-                    zamowienieId = "",
-                    produktId = it.produktId,
-                    ilosc = it.ilosc,
-                    cenaZastosowana = it.cenaZastosowana // Dodaj to pole!
+            val itemsToSend = CartManager.items.map { item ->
+                // POPRAWKA: Rozpoznajemy kolor po tym, czy ma wypełnione kolorId
+                // lub czy produktId zawiera "KOL_" (dla bezpieczeństwa wstecznego)
+                val hasColorId = item.kolorId != null
+                val isColorString = item.produktId?.startsWith("KOL") == true
+                val isReallyColor = hasColorId || isColorString
+
+                item.copy(
+                    // Jeśli to kolor, produktId MUSI być null (UUID nie przyjmie "KOL_14")
+                    produktId = if (isReallyColor) null else item.produktId,
+
+                    // Jeśli to kolor, zachowujemy kolorId. Jeśli nie, null.
+                    kolorId = if (isReallyColor) (item.kolorId ?: item.produktId?.replace("KOL_", "")?.toIntOrNull()) else null,
+
+                    wartoscNetto = item.ilosc * item.cenaZastosowana,
+                    zamowienieId = null
                 )
             }
 
-            val sukces = SupabaseManager.submitOrder(order, items)
+            val sukces = SupabaseManager.submitOrder(order, itemsToSend)
 
             if (sukces) {
-                Toast.makeText(this@CartActivity, "Zamówienie wysłane!", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@CartActivity, "Zamówienie wysłane pomyślnie!", Toast.LENGTH_LONG).show()
                 CartManager.clear()
                 finish()
             } else {
-                Toast.makeText(this@CartActivity, "Błąd wysyłki. Spróbuj ponownie.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@CartActivity, "Błąd wysyłki. Sprawdź logi!", Toast.LENGTH_LONG).show()
             }
         }
     }
-
     override fun onSupportNavigateUp(): Boolean {
         onBackPressedDispatcher.onBackPressed()
         return true

@@ -17,10 +17,10 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.lacco.R
 import com.example.lacco.adapter.ProduktyAdapter
 import com.example.lacco.data.CartManager // POPRAWKA: Używamy CartManager
-import com.example.lacco.data.OrderItem
 import com.example.lacco.data.Produkt
 import com.example.lacco.internet.SupabaseManager
 import com.example.lacco.activity.CartActivity // POPRAWKA: Import aktywności koszyka
+import com.example.lacco.internet.OrderItemRecord
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,7 +72,11 @@ class NewOrderFragment : Fragment() {
                     R.id.action_cart -> {
                         // SPRAWDZENIE: Czy klient został wybrany?
                         if (selectedKlientId == null) {
-                            Toast.makeText(requireContext(), "Najpierw wybierz klienta!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                requireContext(),
+                                "Najpierw wybierz klienta!",
+                                Toast.LENGTH_SHORT
+                            ).show()
                             return true
                         }
 
@@ -82,12 +86,14 @@ class NewOrderFragment : Fragment() {
                             putExtra("KLIENT_ID", selectedKlientId.toString())
 
                             // Pobieramy nazwę z Toolbaru lub zmiennej, jeśli ją przechowujesz
-                            val nazwaFirmy = (requireActivity() as? AppCompatActivity)?.supportActionBar?.title.toString()
+                            val nazwaFirmy =
+                                (requireActivity() as? AppCompatActivity)?.supportActionBar?.title.toString()
                             putExtra("KLIENT_NAZWA", nazwaFirmy)
                         }
                         startActivity(intent)
                         true
                     }
+
                     else -> false
                 }
             }
@@ -107,6 +113,7 @@ class NewOrderFragment : Fragment() {
                 val query = s.toString()
                 performSearch(query)
             }
+
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
@@ -115,7 +122,8 @@ class NewOrderFragment : Fragment() {
     private fun performSearch(query: String) {
         searchJob?.cancel()
         searchJob = viewLifecycleOwner.lifecycleScope.launch {
-            val filteredStatic = staticProducts.filter { it.nazwa.contains(query, ignoreCase = true) }
+            val filteredStatic =
+                staticProducts.filter { it.nazwa.contains(query, ignoreCase = true) }
 
             if (query.length >= 3) {
                 delay(300)
@@ -124,7 +132,7 @@ class NewOrderFragment : Fragment() {
                         id = "KOL_${it.id}",
                         nazwa = "${it.kod_koloru} - ${it.nazwa_koloru}",
                         cena = it.cena_za_kg ?: 0.0,
-                        opakowanie = "1.0 KG",
+                        opakowanie = "KG",
                         // DODAJ TO: Kolory mają zawsze wysoki stan, by ich nie blokować
                         stanMagazynowy = 999.0
                     )
@@ -165,46 +173,68 @@ class NewOrderFragment : Fragment() {
 
     private fun pokazWyborKlienta(klienci: List<com.example.lacco.internet.Client>) {
         val nazwy = klienci.map { it.nazwa_firmy }.toTypedArray()
-        AlertDialog.Builder(requireContext()).setTitle("Wybierz klienta").setItems(nazwy) { _, which ->
-            val wybrany = klienci[which]
-            selectedKlientId = wybrany.id
-            (requireActivity() as? AppCompatActivity)?.supportActionBar?.title = wybrany.nazwa_firmy
-        }.setCancelable(false).show()
+        AlertDialog.Builder(requireContext()).setTitle("Wybierz klienta")
+            .setItems(nazwy) { _, which ->
+                val wybrany = klienci[which]
+                selectedKlientId = wybrany.id
+                (requireActivity() as? AppCompatActivity)?.supportActionBar?.title =
+                    wybrany.nazwa_firmy
+            }.setCancelable(false).show()
     }
 
     private fun showQuantityDialog(produkt: Produkt) {
-        // BLOKADA: Sprawdzenie stanu magazynowego przed otwarciem dialogu
-        if (produkt.stanMagazynowy <= 0) {
+        // 1. Bezpieczne sprawdzenie stanu (używamy ?. bezpiecznika)
+        val idProduktu = produkt.id ?: return
+
+        if (produkt.stanMagazynowy <= 0 && !idProduktu.startsWith("KOL_")) {
             AlertDialog.Builder(requireContext())
                 .setTitle("Brak na magazynie")
-                .setMessage("Produkt ${produkt.nazwa} jest obecnie niedostępny (stan: 0).")
-                .setPositiveButton("Rozumiem", null)
+                .setMessage("Produkt ${produkt.nazwa} jest obecnie niedostępny.")
+                .setPositiveButton("OK", null)
                 .show()
             return
         }
 
+        val domyslnaIlosc = produkt.opakowanie.split(" ")[0].toDoubleOrNull() ?: 1.0
+
         val input = EditText(requireContext()).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText("1.0")
-            hint = "Max: ${produkt.stanMagazynowy}"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(domyslnaIlosc.toString())
+            setSelection(text.length)
         }
 
         AlertDialog.Builder(requireContext())
-            .setTitle("Dodaj do koszyka")
+            .setTitle("Dodaj do zamówienia")
             .setView(input)
             .setPositiveButton("Dodaj") { _, _ ->
                 val qty = input.text.toString().toDoubleOrNull() ?: 0.0
 
-                // Walidacja czy nie wpisano więcej niż jest na stanie
-                if (qty > produkt.stanMagazynowy) {
-                    Toast.makeText(context, "Błąd: Brak wystarczającej ilości!", Toast.LENGTH_LONG).show()
-                } else if (qty > 0) {
-                    val orderItem = OrderItem(
-                        produktId = produkt.id,
-                        nazwa = produkt.nazwa,
-                        cenaZastosowana = produkt.cena,
-                        ilosc = qty
-                    )
+                if (qty > 0) {
+                    val isColor = idProduktu.startsWith("KOL_")
+
+                    val orderItem = if (isColor) {
+                        // Logika dla KOLORU
+                        val cleanId = idProduktu.replace("KOL_", "").toIntOrNull()
+                        OrderItemRecord(
+                            produktId = null,
+                            kolorId = cleanId,
+                            ilosc = qty,
+                            nazwa = produkt.nazwa,
+                            opakowanie = "",
+                            cenaZastosowana = 0.0
+                        )
+                    } else {
+                        // Logika dla PRODUKTU
+                        OrderItemRecord(
+                            produktId = idProduktu,
+                            kolorId = null,
+                            ilosc = qty,
+                            nazwa = produkt.nazwa,
+                            opakowanie = produkt.opakowanie,
+                            cenaZastosowana = produkt.cena
+                        )
+                    }
+
                     CartManager.items.add(orderItem)
                     Toast.makeText(context, "Dodano: ${produkt.nazwa}", Toast.LENGTH_SHORT).show()
                 }
@@ -212,5 +242,4 @@ class NewOrderFragment : Fragment() {
             .setNegativeButton("Anuluj", null)
             .show()
     }
-
 }

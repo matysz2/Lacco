@@ -5,8 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
+        android:name=".LaccoApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -14,69 +17,95 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Lacco">
 
-        <!-- SplashActivity jako punkt wejścia - sprawdza logowanie -->
-        <activity
-            android:name=".activity.SplashActivity"
-            android:exported="true"
-            android:theme="@style/Theme.AppCompat.NoActionBar">
+        <service
+            android:name=".notifications.MyFirebaseMessagingService"
+            android:exported="false">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
-        </activity>
+        </service>
 
-        <activity
-            android:name=".activity.LoginActivity"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:exported="false" />
+    <meta-data
+        android:name="com.google.firebase.messaging.default_notification_icon"
+        android:resource="@drawable/icon" />
 
-        <activity
-            android:name=".MainActivity"
-            android:exported="false" />
+    <activity
+        android:name=".activity.SplashActivity"
+        android:exported="true"
+        android:theme="@style/Theme.AppCompat.NoActionBar">
+        <!-- Usunięto filtry MAIN i LAUNCHER -->
+    </activity>
 
-        <activity
-            android:name=".activity.ClientListActivity"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:exported="false"
-            android:label="Baza Klientów" />
+    <activity
+        android:name=".activity.LoginActivity"
+        android:exported="true"
+        android:launchMode="singleTop">
+        <!-- Dodano filtry MAIN i LAUNCHER -->
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+    </activity>
 
-        <activity
-            android:name=".activity.ClientDetailsActivity"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:exported="false"
-            android:label="Szczegóły klienta" />
+    <activity
+        android:name=".MainActivity"
+        android:launchMode="singleTop"
+        android:exported="true">
+    </activity>
 
-        <activity
-            android:name=".activity.ProductListActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:label="Stany Magazynowe" />
+    <activity
+        android:name=".activity.ClientListActivity"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:exported="false"
+        android:label="Baza Klientów" />
 
+    <activity
+        android:name=".activity.ClientDetailsActivity"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:exported="false"
+        android:label="Szczegóły klienta" />
 
-        <activity
-            android:name=".activity.OrdersActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:label="Moduł Zamówień"
-            android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar" />
-        <activity
-            android:name=".activity.MapActivity"
-            android:exported="false"
-            android:label="Plan Trasy" />
+    <activity
+        android:name=".activity.ProductListActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:label="Stany Magazynowe" />
 
-        <activity
-            android:name=".activity.CalculatorActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:label="Kalkulator" />
-        <activity
-            android:name=".activity.CartActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout"
-            android:label="Koszyk zamówienia"
-            android:theme="@style/Theme.Lacco" />
-    </application>
+    <activity
+        android:name=".activity.OrdersActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:label="Moduł Zamówień"
+        android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar" />
+
+    <activity
+        android:name=".activity.MapActivity"
+        android:exported="false"
+        android:label="Plan Trasy" />
+
+    <activity
+        android:name=".activity.CalculatorActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:label="Kalkulator" />
+
+    <activity
+        android:name=".activity.CartActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:label="Koszyk zamówienia"
+        android:theme="@style/Theme.Lacco" />
+
+    <activity
+        android:name=".activity.AiChatActivity"
+        android:exported="false"
+        android:label="Zapytaj AI o Lakier"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar" />
+
+</application>
 
 </manifest>

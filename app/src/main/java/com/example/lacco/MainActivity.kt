@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.GridView
-import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -17,86 +16,143 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.lifecycle.lifecycleScope
-import com.example.lacco.activity.ClientListActivity
-import com.example.lacco.activity.LoginActivity
-import com.example.lacco.activity.ProductListActivity
-import com.example.lacco.activity.MapActivity
-import com.example.lacco.activity.CalculatorActivity
-import com.example.lacco.activity.OrdersActivity
-import com.example.lacco.activity.CartActivity // Added this import
+import com.example.lacco.activity.*
+import com.example.lacco.activity.AiChatActivity // Import the new activity
 import com.example.lacco.internet.Client
 import com.example.lacco.internet.SupabaseManager
 import kotlinx.coroutines.launch
+import com.example.lacco.notifications.PushNotificationConfig
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import io.github.jan.supabase.postgrest.postgrest
 
 class MainActivity : AppCompatActivity() {
 
     data class GridItem(val title: String, val iconRes: Int)
 
     private val categories = listOf(
-        GridItem("Baza Klientów", android.R.drawable.ic_menu_myplaces),
-        GridItem("Plan Trasy", android.R.drawable.ic_dialog_map),
+        GridItem("Baza Klientów", R.drawable.ic_customers),
+        GridItem("Plan Trasy", R.drawable.outline_map_search_24),
         GridItem("Strefa zamówień", android.R.drawable.ic_menu_agenda),
         GridItem("Stany Magazynowe", android.R.drawable.ic_menu_manage),
         GridItem("Moje Wyniki", android.R.drawable.ic_menu_recent_history),
         GridItem("Kalkulator", android.R.drawable.ic_menu_edit),
-        GridItem("Dodaj Klienta", android.R.drawable.ic_input_add)
+        GridItem("Dodaj Klienta", android.R.drawable.ic_input_add),
+        GridItem("Zapytaj AI o Lakier", android.R.drawable.ic_menu_help) // Changed icon for AI
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // 1. Toolbar i UI
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
-        supportActionBar?.title = "Lacco"
+        supportActionBar?.title = "Lacco - Sprzedaż w zasięgu ręki!"
 
-        // Dodanie obsługi przycisku wstecz
+        lifecycleScope.launch {
+            val handlowiec = SupabaseManager.getCurrentUserName()
+            supportActionBar?.subtitle = "Zalogowany jako: $handlowiec"
+        }
+
+        // 2. Inicjalizacja powiadomień
+        val config = PushNotificationConfig(this)
+        config.initialize()
+
+        checkNotificationPermissions()
+
+        // 3. Sprawdzenie, czy aktywność została uruchomiona z powiadomienia
+        handleNotificationIntent(intent)
+
+        // 4. Obsługa przycisku wstecz
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 showLogoutDialog()
             }
         })
-
+        lifecycleScope.launch {
+            try {
+                SupabaseManager.client.postgrest.rpc("check_visit_expiration")
+                Log.d("Lacco", "Statusy wizyt zostały odświeżone pomyślnie.")
+            } catch (e: Exception) {
+                Log.e("Lacco", "Błąd odświeżania: ${e.message}")
+            }
+        }
+        // 5. Konfiguracja GridView
         val gridView = findViewById<GridView>(R.id.gridView)
-
         val adapter = object : ArrayAdapter<GridItem>(this, R.layout.grid_item, categories) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val view = convertView ?: layoutInflater.inflate(R.layout.grid_item, parent, false)
 
+                // Pobieramy widoki z layoutu grid_item.xml
                 val textView = view.findViewById<TextView>(R.id.itemText)
+                val imageView = view.findViewById<android.widget.ImageView>(R.id.itemIcon) // Upewnij się, że masz takie ID w XML!
 
                 val item = getItem(position)
+
+                // PRZYPISANIE DANYCH:
                 textView.text = item?.title
+                item?.let {
+                    imageView.setImageResource(it.iconRes) // To wstawi poprawną ikonę dla każdego kafelka!
+                }
 
                 return view
             }
         }
-
         gridView.adapter = adapter
 
+        // 6. Kliknięcia w menu
         gridView.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
             when (categories[position].title) {
-                "Baza Klientów" -> {
-                    startActivity(Intent(this, ClientListActivity::class.java))
-                }
-                "Strefa zamówień" -> {
-                    startActivity(Intent(this, OrdersActivity::class.java)) // Changed to OrdersActivity
-                }
-                "Dodaj Klienta" -> {
-                    showAddClientDialog()
-                }
-                "Kalkulator" -> {
-                    startActivity(Intent(this, CalculatorActivity::class.java))
-                }
-                "Plan Trasy" -> {
-                    startActivity(Intent(this, MapActivity::class.java))
-                }
-                "Stany Magazynowe" -> {
-                    startActivity(Intent(this, ProductListActivity::class.java))
-                }
-                "Moje Wyniki" -> {
-                    Toast.makeText(this, "Moje Wyniki - wkrótce", Toast.LENGTH_SHORT).show()
-                }
+                "Baza Klientów" -> startActivity(Intent(this, ClientListActivity::class.java))
+                "Strefa zamówień" -> startActivity(Intent(this, OrdersActivity::class.java))
+                "Dodaj Klienta" -> showAddClientDialog()
+                "Kalkulator" -> startActivity(Intent(this, CalculatorActivity::class.java))
+                "Plan Trasy" -> startActivity(Intent(this, MapActivity::class.java))
+                "Stany Magazynowe" -> startActivity(Intent(this, ProductListActivity::class.java))
+                "Zapytaj AI o Lakier" -> startActivity(Intent(this, AiChatActivity::class.java)) // Launch AiChatActivity
+                else -> Toast.makeText(this, "${categories[position].title} - wkrótce", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    // --- POPRAWIONA OBSŁUGA POWIADOMIENIA ---
+    private fun handleNotificationIntent(intent: Intent?) {
+        val orderNumber = intent?.getStringExtra("OPEN_ORDER_NUMBER")
+        val orderBody = intent?.getStringExtra("OPEN_ORDER_BODY")
+
+        if (orderNumber != null) {
+            Log.d("LACCO_DEBUG", "MainActivity: Wyświetlam informację o zamówieniu: $orderNumber")
+
+            AlertDialog.Builder(this)
+                .setTitle("Aktualizacja statusu! 📦")
+                // Pokazuje pełną treść: Numer, Status i Firmę
+                .setMessage(orderBody ?: "Zamówienie nr $orderNumber zmieniło status.")
+                .setPositiveButton("OK", null) // Tylko przycisk zamknięcia
+                .setCancelable(false)
+                .show()
+
+            // Czyścimy dane, aby okno nie wyskoczyło ponownie po obrocie ekranu
+            intent.removeExtra("OPEN_ORDER_NUMBER")
+            intent.removeExtra("OPEN_ORDER_BODY")
+        }
+    }
+
+    private fun checkNotificationPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
             }
         }
     }
@@ -108,7 +164,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
-            R.id.action_cart -> { // Added this branch
+            R.id.action_cart -> {
                 startActivity(Intent(this, CartActivity::class.java))
                 true
             }
@@ -124,10 +180,8 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Wylogowanie")
             .setMessage("Czy chcesz wrócić do ekranu logowania?")
-            .setPositiveButton("Tak") { _, _ ->
-                logout()
-            }
-            .setNegativeButton("Nie", null)
+            .setPositiveButton("Tak") { _, _ -> logout() }
+            .setNegativeButton("Anuluj", null)
             .show()
     }
 
@@ -138,6 +192,7 @@ class MainActivity : AppCompatActivity() {
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             startActivity(intent)
             finish()
+
         }
     }
 
@@ -156,7 +211,7 @@ class MainActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_PHONE
         }
         val inputAdres = android.widget.EditText(this).apply { hint = "Adres (Ulica, Miasto)" }
-        val inputOpis = android.widget.EditText(this).apply { hint = "Notatki (np. co stosuje?)" }
+        val inputOpis = android.widget.EditText(this).apply { hint = "Notatki" }
 
         layout.addView(inputNazwa)
         layout.addView(inputTelefon)
@@ -164,35 +219,26 @@ class MainActivity : AppCompatActivity() {
         layout.addView(inputOpis)
 
         builder.setView(layout)
-
         builder.setPositiveButton("Zapisz") { _, _ ->
             val nazwa = inputNazwa.text.toString()
-            if (nazwa.isEmpty()) {
-                Toast.makeText(this, "Nazwa firmy jest obowiązkowa", Toast.LENGTH_SHORT).show()
-                return@setPositiveButton
-            }
-
-            lifecycleScope.launch {
-                val nowyKlient = Client(
-                    nazwa_firmy = nazwa,
-                    telefon = inputTelefon.text.toString(),
-                    adres = inputAdres.text.toString(),
-                    opis_notatki = inputOpis.text.toString(),
-                    region = "Tarnów",
-                    handlowiec = SupabaseManager.getCurrentUserId(),
-                    status_wizyty = "Nowy",
-                    czy_odwiedzony = false
-                )
-
-                val sukces = SupabaseManager.insertClient(nowyKlient)
-                if (sukces) {
-                    Toast.makeText(this@MainActivity, "Dodano pomyślnie!", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "Błąd zapisu w bazie", Toast.LENGTH_SHORT).show()
+            if (nazwa.isNotEmpty()) {
+                lifecycleScope.launch {
+                    val nowyKlient = Client(
+                        nazwa_firmy = nazwa,
+                        telefon = inputTelefon.text.toString(),
+                        adres = inputAdres.text.toString(),
+                        opis_notatki = inputOpis.text.toString(),
+                        region = "Tarnów",
+                        handlowiec = SupabaseManager.getCurrentUserId()?.toString(), // Ensure this is a String for Client model
+                        status_wizyty = "Nowy",
+                        czy_odwiedzony = false
+                    )
+                    if (SupabaseManager.insertClient(nowyKlient)) {
+                        Toast.makeText(this@MainActivity, "Dodano pomyślnie!", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
-
         builder.setNegativeButton("Anuluj", null)
         builder.show()
     }

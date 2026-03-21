@@ -10,9 +10,13 @@ import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.example.lacco.BuildConfig
+import java.util.UUID // Keep UUID import for AiChatHistory
+import java.time.OffsetDateTime // Keep OffsetDateTime for AiChatHistory
 
 // --- MODELE DANYCH ---
 
@@ -22,11 +26,24 @@ data class UserProfile(val id: String, val first_name: String? = null, val last_
 @Serializable
 data class ColorRecord(
     val id: Int,
-    val kod_koloru: String? = null,
-    val nazwa_koloru: String? = null,
-    val cena_za_kg: Double? = 0.0
+    @SerialName("kod_koloru") val kod_koloru: String,
+    @SerialName("nazwa_koloru") val nazwa_koloru: String? = null,
+    @SerialName("cena_za_kg") val cena_za_kg: Double, // Twoja cena bazowa
+    val jm: String? = "kg",
+    val grupa: String? = null,
+    @SerialName("cena_a") val cena_a: Double? = null,
+    @SerialName("cena_b") val cena_b: Double? = null,
+    @SerialName("cena_c") val cena_c: Double? = null
 )
-
+@Serializable
+data class N8nResponse(
+    val output: String
+)
+@Serializable
+data class HandlowiecProfile(
+    val first_name: String,
+    val last_name: String
+)
 @Serializable
 data class Client(
     val id: Int? = null,
@@ -52,17 +69,87 @@ data class OrderRecord(
     @SerialName("klient_id") val klientId: Int, // ZMIANA: Int zamiast String
     @SerialName("status") val status: String = "NOWE",
     @SerialName("suma_brutto") val sumaBrutto: Double,
-    @SerialName("uwagi") val uwagi: String? = null
+    @SerialName("uwagi") val uwagi: String? = null,
+    @SerialName("created_at") val created_at: String? = null,
+    @SerialName("numer_zamowienia") val numer_zamowienia: Int? = null
 )
 
 @Serializable
 data class OrderItemRecord(
-    @SerialName("zamowienie_id") val zamowienieId: String, // Poprawiona literówka (było zamowiej)
-    @SerialName("produkt_id") val produktId: String,
-    @SerialName("ilosc") val ilosc: Double,
-    @SerialName("cena_zastosowana") val cenaZastosowana: Double // Dodano, bo w SQL jest NOT NULL
+    val id: String? = null,
+    @SerialName("zamowienie_id")
+    val zamowienieId: String? = null,
+
+    @SerialName("produkt_id")
+    val produktId: String? = null, // UUID (dla produktów)
+
+    @SerialName("kolor_id")
+    val kolorId: Int? = null, // ID liczbowe (dla kolorów)
+
+    val ilosc: Double = 0.0,
+    val opakowanie: String? = null,
+
+    @SerialName("cena_zastosowana")
+    val cenaZastosowana: Double = 0.0,
+
+    val nazwa: String? = null, // Nazwa wpisywana ręcznie/kod koloru
+
+    @SerialName("wartosc_netto")
+    val wartoscNetto: Double? = 0.0,
+
+   @Transient
+    val produkty: ProduktRelacja? = null
+)
+@Serializable
+data class ProduktRelacja(
+    val nazwa: String? = null,
+    val jm: String? = null // DODAJ TO POLE - jednostka miary z tabeli produkty
+)
+@Serializable
+data class CustomerPrice(
+    val id: String? = null,
+    @SerialName("klient_id")
+    val klientId: Int,
+    @SerialName("produkt_id")
+    val produktId: String,
+    @SerialName("cena_specjalna")
+    val cenaSpecjalna: Double
+)
+@Serializable
+data class OrderWithClient(
+    // Mapowanie głównego rekordu zamówienia
+    @SerialName("order")
+    val order: OrderRecord,
+
+    // Klucz musi być identyczny jak nazwa tabeli w zapytaniu .select()
+    @SerialName("leady_stolarze")
+    val klient: KlientInfo? = null
+) {
+    /**
+     * Wygodny dostęp do nazwy firmy.
+     * Jeśli relacja zwróci null, wyświetli bezpieczny komunikat.
+     */
+    val klientNazwa: String
+        get() = klient?.nazwaFirmy ?: "Brak danych kontrahenta"
+}
+
+@Serializable
+data class KlientInfo(
+    // Mapowanie kolumny z tabeli leady_stolarze
+    @SerialName("nazwa_firmy")
+    val nazwaFirmy: String? = null
 )
 
+@Serializable
+data class AiChatHistory(
+    val id: String? = null,
+    val created_at: String? = null,
+    val user_id: String? = null,
+    val user_message: String? = null,
+    val ai_response: String? = null,
+    val product_category: String? = null,
+    val session_id: String? = null // DODAJ TĘ LINIĘ
+)
 // --- MANAGER ---
 
 object SupabaseManager {
@@ -71,8 +158,8 @@ object SupabaseManager {
     fun init(context: Context) {
         if (::client.isInitialized) return
         client = createSupabaseClient(
-            supabaseUrl = "https://xsojbzwydgdjtaabgygd.supabase.co",
-            supabaseKey = "sb_publishable_T_3SgA41PVcfqRd9tABVBw_R74aCIP_"
+            supabaseUrl = BuildConfig.SUPABASE_URL, // Pobiera z local.properties
+            supabaseKey = BuildConfig.SUPABASE_KEY  // Pobiera z local.properties
         ) {
             install(Auth)
             install(Postgrest)
@@ -84,13 +171,13 @@ object SupabaseManager {
     suspend fun signOut() {
         try { client.auth.signOut() } catch (e: Exception) { Log.e("LACCO_DEBUG", "Błąd wylogowania: ${e.message}") }
     }
-    fun getCurrentUserId(): String? = client.auth.currentUserOrNull()?.id
+    fun getCurrentUserId(): String? = client.auth.currentUserOrNull()?.id // Reverted to String?
     fun isLoggedIn(): Boolean = client.auth.currentSessionOrNull() != null
 
     suspend fun fetchUserProfile(): Boolean {
         val userId = getCurrentUserId() ?: return false
         return try {
-            val profile = client.from("profiles").select { filter { eq("id", userId) } }.decodeSingleOrNull<UserProfile>()
+            val profile = client.from("profiles").select { filter { eq("id", userId) } }.decodeSingleOrNull<UserProfile>() // Using String userId directly
             profile != null
         } catch (e: Exception) { false }
     }
@@ -99,7 +186,7 @@ object SupabaseManager {
     suspend fun getClientsForCurrentHandlowiec(): List<Client> {
         val userId = getCurrentUserId() ?: return emptyList()
         return try {
-            client.from("leady_stolarze").select { filter { eq("handlowiec", userId) } }.decodeList()
+            client.from("leady_stolarze").select { filter { eq("handlowiec", userId) } }.decodeList() // Using String userId directly
         } catch (e: Exception) { emptyList() }
     }
 
@@ -111,31 +198,65 @@ object SupabaseManager {
     // --- ZAMÓWIENIA (Kluczowa sekcja) ---
     suspend fun submitOrder(order: OrderRecord, items: List<OrderItemRecord>): Boolean {
         return try {
-            // 1. Wstawienie do 'zamowienia' (małe litery!)
-            val insertedOrder = client.from("zamowienia").insert(order) {
-                select()
-            }.decodeSingle<OrderRecord>()
+            // 1. Wstawiamy nagłówek zamówienia i pobieramy wstawiony rekord (z wygenerowanym ID)
+            val insertedOrder = client.postgrest["zamowienia"]
+                .insert(order) { select() }
+                .decodeSingle<OrderRecord>()
 
             val newOrderId = insertedOrder.id ?: return false
 
-            // 2. Przygotowanie pozycji z ceną i poprawnym ID zamówienia
+            // 2. Mapujemy pozycje, przypisując im ID nowo utworzonego zamówienia
             val itemsWithId = items.map { it.copy(zamowienieId = newOrderId) }
 
-            // 3. Wstawienie do 'pozycje_zamowienia'
-            client.from("pozycje_zamowienia").insert(itemsWithId)
+            // --- DIAGNOSTYKA: LOGOWANIE DANYCH PRZED WYSYŁKĄ ---
+            itemsWithId.forEach { item ->
+                android.util.Log.d(
+                    "LACCO_DEBUG",
+                    "Wysyłam pozycję: ${item.nazwa} | " +
+                            "kolor_id: ${item.kolorId} | " +
+                            "produkt_id: ${item.produktId} | " +
+                            "ilosc: ${item.ilosc}"
+                )
+            }
+
+            // 3. Wstawiamy wszystkie pozycje zamówienia na raz
+            client.postgrest["pozycje_zamowienia"].insert(itemsWithId)
+
+            android.util.Log.d("LACCO_DEBUG", "Zamówienie $newOrderId wysłane pomyślnie.")
             true
         } catch (e: Exception) {
-            Log.e("LACCO_DEBUG", "Błąd wysyłki: ${e.message}")
+            // Logujemy pełny ślad błędu, aby wiedzieć co poszło nie tak
+            android.util.Log.e("LACCO_DEBUG", "Błąd podczas składania zamówienia: ${e.message}", e)
             false
         }
     }
+    suspend fun getActiveOrdersForHandlowiec(handlowiecId: String): List<OrderWithClient> { // Reverted to String
+        // 1. Pobieramy zamówienia od najnowszego (DESCENDING po created_at lub id)
+        val orders = client.from("zamowienia")
+            .select {
+                filter { eq("handlowiec_id", handlowiecId) // Using String handlowiecId directly
+                    neq("status", "ZREALIZOWANE")
+                    neq("status", "ANULOWANE")
+                }
+                // Sortowanie: najnowsze na górze
+                order("created_at", order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+            }.decodeList<OrderRecord>()
 
-    // --- PRODUKTY, KOLORY I EDYCJA ---
-    // W SupabaseManager.kt upewnij się, że masz ten import:
-// import io.github.jan.supabase.postgrest.query.Columns
+        // 2. Pobieramy stolarzy (klientów)
+        val stolarze = client.from("leady_stolarze")
+            .select().decodeList<Client>()
 
-// W obiekcie SupabaseManager:
+        android.util.Log.d("LACCO_DEBUG", "Pobrano ${orders.size} zamówień dla handlowca: $handlowiecId")
 
+        // 3. Łączymy dane w obiekty OrderWithClient
+        return orders.map { order ->
+            val firma = stolarze.find { it.id == order.klientId }
+            OrderWithClient(
+                order = order,
+                klient = KlientInfo(nazwaFirmy = firma?.nazwa_firmy ?: "Nieznany klient")
+            )
+        }
+    }
     suspend fun getProductsWithStock(): List<ProductWithStock> {
         return try {
             // Usuwamy 'cena_produ' z zapytania, żeby sprawdzić czy reszta działa
@@ -168,5 +289,175 @@ object SupabaseManager {
         try {
             client.from("leady_stolarze").update(clientData) { filter { eq("id", clientId) } }
         } catch (e: Exception) { Log.e("LACCO_DEBUG", "Błąd aktualizacji klienta: ${e.message}"); throw e }
+    }
+    // Wewnątrz SupabaseManager
+    suspend fun getActiveOrders(): List<OrderWithClient> {
+        val orders = client.from("zamowienia").select {
+            filter {
+                or {
+                    eq("status", "NOWE")
+                    eq("status", "W TRAKCIE")
+                }
+            }
+        }.decodeList<OrderRecord>()
+
+        val klienci = getClientsForCurrentHandlowiec()
+
+        return orders.map { order ->
+            val klientData = klienci.find { it.id == order.klientId }
+            // MUSISZ stworzyć obiekt KlientInfo, a nie podawać Stringa
+            OrderWithClient(order, KlientInfo(nazwaFirmy = klientData?.nazwa_firmy ?: "Nieznany klient"))
+        }.sortedByDescending { it.order.id }
+    }
+    suspend fun getOrderItems(orderId: String): List<OrderItemRecord> {
+        return client.from("pozycje_zamowienia")
+            .select(Columns.raw("*, produkty(nazwa, jm)")) { // Dodano jm
+                filter {
+                    eq("zamowienie_id", orderId)
+                }
+            }.decodeList<OrderItemRecord>()
+    }
+
+    suspend fun getHistoryOrdersForHandlowiec(handlowiecId: String): List<OrderWithClient> { // Reverted to String
+        val orders = client.from("zamowienia")
+            .select {
+                filter {
+                    eq("handlowiec_id", handlowiecId)
+                    // POPRAWKA: Prawidłowa nazwa metody to isIn
+                    isIn("status", listOf("ZREALIZOWANE", "ANULOWANE"))
+                }
+                order("created_at", order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+            }.decodeList<OrderRecord>()
+
+        val stolarze = client.from("leady_stolarze")
+            .select().decodeList<Client>()
+
+        return orders.map { order ->
+            val firma = stolarze.find { it.id == order.klientId }
+            OrderWithClient(
+                order = order,
+                klient = KlientInfo(nazwaFirmy = firma?.nazwa_firmy ?: "Nieznany klient")
+            )
+        }
+    }
+
+    suspend fun getCurrentUserName(): String {
+        return try {
+            val userId = getCurrentUserId() ?: return "Lacco" // Using String userId directly
+
+            // Pobieramy rekord, gdzie ID pasuje do zalogowanego handlowca
+            val profile = client.from("profiles") // ZMIEŃ "profiles" na nazwę swojej tabeli
+                .select {
+                    filter { eq("id", userId) }
+                }.decodeSingle<HandlowiecProfile>()
+
+            "${profile.first_name} ${profile.last_name}"
+        } catch (e: Exception) {
+            android.util.Log.e("LACCO_DEBUG", "Błąd profilu: ${e.message}")
+            "Lacco" // Fallback, gdyby coś poszło nie tak
+        }
+    }
+    // W Twoim SupabaseManager.kt
+    suspend fun updateFcmToken(token: String) {
+        // KLUCZOWE: Sprawdzenie, czy lateinit property 'client' została już utworzona
+        if (!::client.isInitialized) {
+            Log.e("LACCO_DEBUG", "Supabase client nie jest jeszcze gotowy. Pomijam aktualizację tokena.")
+            return
+        }
+
+        try {
+            // 1. Pobieramy aktualną sesję
+            val session = client.auth.currentSessionOrNull()
+            val userId = session?.user?.id
+
+            if (userId == null) {
+                Log.e("LACCO_DEBUG", "Błąd: Brak zalogowanego użytkownika w sesji!")
+                return
+            }
+
+            Log.d("LACCO_DEBUG", "Próba zapisu tokena: $token dla ID: $userId")
+
+            // 2. Wykonujemy update bezpośrednio na tabeli profiles
+            client.from("profiles").update(
+                {
+                    set("fcm_token", token)
+                }
+            ) {
+                filter {
+                    eq("id", userId)
+                }
+            }
+
+            Log.d("LACCO_DEBUG", "Sukces: Token zaktualizowany w profilu użytkownika.")
+
+        } catch (e: Exception) {
+            Log.e("LACCO_DEBUG", "Błąd Supabase podczas zapisu tokena: ${e.localizedMessage}")
+            e.printStackTrace()
+        }
+    }
+
+    // --- AI CHAT HISTORY ---
+    suspend fun insertAiChatHistory(chat: AiChatHistory): Boolean {
+        return try {
+            client.from("ai_chat_history").insert(chat)
+            true
+        } catch (e: Exception) {
+            Log.e("LACCO_DEBUG", "Błąd dodawania historii czatu AI: ${e.message}", e)
+            false
+        }
+    }
+
+    // Zmień (userId: UUID) na (userId: String)
+    suspend fun getAiChatHistory(userId: String): List<AiChatHistory> {
+        return try {
+            // Dodajemy klamry {} po select, aby móc użyć filtrów
+            client.from("ai_chat_history")
+                .select {
+                    filter {
+                        eq("user_id", userId)
+                    }
+                }
+                .decodeList<AiChatHistory>()
+        } catch (e: Exception) {
+            Log.e("LACCO_DEBUG", "Error fetching history: ${e.message}")
+            emptyList()
+        }
+    }
+    suspend fun deleteFullChatSession(sessionId: String?): Boolean {
+        if (sessionId == null) return false
+
+        return try {
+            Log.d("LACCO_DEBUG", "Usuwanie całej sesji: $sessionId")
+
+            // Zamiast eq("id", ...), używamy eq("session_id", ...)
+            client.from("ai_chat_history").delete {
+                filter {
+                    eq("session_id", sessionId)
+                }
+            }
+
+            true
+        } catch (e: Exception) {
+            Log.e("LACCO_DEBUG", "Błąd podczas usuwania sesji: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun markAsVisited(stolarzId: Int): Boolean {
+        return try {
+            // Aktualizujemy flagę na TRUE i ustawiamy aktualną datę
+            SupabaseManager.client.from("lady_stolarze").update(
+                mapOf(
+                    "czy_odwiedzony" to true,
+                    "ostatnia_wizyta" to java.time.OffsetDateTime.now().toString()
+                )
+            ) {
+                filter { eq("id", stolarzId) }
+            }
+            true
+        } catch (e: Exception) {
+            Log.e("Supabase", "Błąd aktualizacji wizyty: ${e.message}")
+            false
+        }
     }
 }
