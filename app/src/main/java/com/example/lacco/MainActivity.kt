@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity() {
                 "Plan Trasy" -> startActivity(Intent(this, MapActivity::class.java))
                 "Stany Magazynowe" -> startActivity(Intent(this, ProductListActivity::class.java))
                 "Zapytaj AI o Lakier" -> startActivity(Intent(this, AiChatActivity::class.java)) // Launch AiChatActivity
+                "Moje Wyniki" -> startActivity(Intent(this, MyResultsActivity::class.java))
+
                 else -> Toast.makeText(this, "${categories[position].title} - wkrótce", Toast.LENGTH_SHORT).show()
             }
         }

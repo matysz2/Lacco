@@ -20,5 +20,11 @@
     <color name="status_w_trakcie">#FF9800</color>
     <color name="status_gotowe">#4CAF50</color>
     <color name="status_anulowane">#F44336</color>
-    <color name="status_default">#888888</color>   `
+    <color name="status_default">#888888</color>
+
+    <!-- New colors for MyResultsActivity -->
+    <color name="green_700">#FF1B5E20</color>
+    <color name="red_700">#FFD32F2F</color>
+    <color name="gray_700">#FF616161</color>
+    <color name="primary_color">@color/purple_500</color> <!-- Using existing purple_500 as primary -->
 </resources>

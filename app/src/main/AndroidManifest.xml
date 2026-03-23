@@ -106,6 +106,12 @@
         android:configChanges="orientation|screenSize|screenLayout"
         android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar" />
 
+
+        <activity
+            android:name=".activity.MyResultsActivity"
+            android:exported="false"
+            android:label="Moje Wyniki"
+            android:theme="@style/Theme.Lacco" />
 </application>
 
 </manifest>
