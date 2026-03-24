@@ -111,6 +111,7 @@
             android:name=".activity.MyResultsActivity"
             android:exported="false"
             android:label="Moje Wyniki"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.Lacco" />
 </application>
 

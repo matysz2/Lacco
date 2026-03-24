@@ -21,6 +21,7 @@ import java.time.OffsetDateTime // Keep OffsetDateTime for AiChatHistory
 import com.example.lacco.data.OrderWithItemsAndClient // New import
 import com.example.lacco.data.ProductSalesItem
 import com.example.lacco.data.SalesSummary
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 
 // --- MODELE DANYCH ---
 
@@ -52,6 +53,14 @@ data class N8nResponse(
 data class HandlowiecProfile(
     val first_name: String,
     val last_name: String
+)
+@Serializable
+data class SalesGoal(
+    @SerialName("financial_goal")
+    val financialGoal: Double = 0.0,
+
+    @SerialName("volume_goal")
+    val volumeGoal: Double = 0.0
 )
 @Serializable
 data class Client(
@@ -160,6 +169,56 @@ data class AiChatHistory(
     val product_category: String? = null,
     val session_id: String? = null // DODAJ TĘ LINIĘ
 )
+// --- NOWE KLASY DANYCH DLA DESERIALIZACJI ZAPYTANIA SALES SUMMARY ---
+@Serializable
+data class OrderSummaryResponse(
+    @SerialName("suma_brutto")
+    val sumaBrutto: Double = 0.0,
+    @SerialName("pozycje_zamowienia")
+    val pozycjeZamowienia: List<OrderItemSummary> = emptyList()
+)
+
+@Serializable
+data class OrderItemSummary(
+    val ilosc: Double = 0.0
+)
+
+// --- NOWE KLASY DANYCH DLA DESERIALIZACJI ZAPYTANIA BEST CLIENT ---
+@Serializable
+data class BestClientResponse(
+    @SerialName("klient_id")
+    val klientId: Int,
+    @SerialName("suma_brutto")
+    val sumaBrutto: Double,
+    @SerialName("leady_stolarze")
+    val leadyStolarze: ClientNameResponse? = null
+)
+
+@Serializable
+data class ClientNameResponse(
+    @SerialName("nazwa_firmy")
+    val nazwaFirmy: String?
+)
+
+// --- NOWE KLASY DANYCH DLA DESERIALIZACJI ZAPYTANIA TOP PRODUCT ---
+@Serializable
+data class TopProductResponse(
+    @SerialName("produkt_id")
+    val produktId: String?,
+    val ilosc: Double,
+    val nazwa: String?,
+    @SerialName("zamowienia")
+    val zamowienia: OrderInfoResponse? = null
+)
+
+@Serializable
+data class OrderInfoResponse(
+    @SerialName("handlowiec_id")
+    val handlowiecId: String?,
+    @SerialName("created_at")
+    val createdAt: String?
+)
+
 // --- MANAGER ---
 
 
@@ -475,69 +534,48 @@ object SupabaseManager {
         handlowiecId: String,
         startDate: String,
         endDate: String
-    ): List<OrderWithItemsAndClient> {
+    ): List<OrderWithClient> {
         return try {
-            val ordersWithRelations = client.from("zamowienia")
-                .select(Columns.raw("*, pozycje_zamowienia(*), leady_stolarze(nazwa_firmy)")) {
+            // KLUCZ: Wymuszenie formatu ISO z czasem i strefą UTC (+00)
+            // Bez tego baza może ignorować filtr endDate i zwracać wszystkie nowsze rekordy
+            val startTime = "${startDate}T00:00:00+00"
+            val endTime = "${endDate}T23:59:59+00"
+
+            Log.d("LACCO_Debug_Supabase", "FILTR getSalesDataForPeriod SQL: $startTime - $endTime")
+
+            val response = client.from("zamowienia")
+                .select(Columns.raw("*, leady_stolarze(nazwa_firmy)")) {
                     filter {
                         eq("handlowiec_id", handlowiecId)
-                        gte("created_at", startDate)
-                        lte("created_at", endDate)
+                        gte("created_at", startTime) // Większe lub równe początkowi miesiąca
+                        lte("created_at", endTime)   // Mniejsze lub równe końcowi miesiąca
                         isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
                     }
-                    order("created_at", order = io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                 }
-                .decodeList<JsonObject>() // ZMIANA: JsonObject zamiast Map<String, Any?>
 
-            val results = mutableListOf<OrderWithItemsAndClient>()
+            val ordersJson = response.decodeList<JsonObject>()
+            Log.d("Lacco_Debug_Supabase", "getSalesDataForPeriod - ordersJson: $ordersJson")
 
-            ordersWithRelations.forEach { orderJson ->
-                val orderRecord = OrderRecord(
-                    id = orderJson["id"]?.jsonPrimitive?.content,
-                    klientId = orderJson["klient_id"]?.jsonPrimitive?.int ?: -1,
-                    status = orderJson["status"]?.jsonPrimitive?.content ?: "UNKNOWN",
-                    sumaBrutto = orderJson["suma_brutto"]?.jsonPrimitive?.double ?: 0.0,
-                    uwagi = orderJson["uwagi"]?.jsonPrimitive?.contentOrNull,
+            // Mapowanie do Twojego oryginalnego modelu (z polem .order)
+            ordersJson.map { orderJson ->
+                val originalOrder = OrderRecord(
+                    id = orderJson["id"]?.jsonPrimitive?.content ?: "",
+                    klientId = orderJson["klient_id"]?.jsonPrimitive?.intOrNull ?: -1,
+                    status = orderJson["status"]?.jsonPrimitive?.content ?: "NOWE",
+                    sumaBrutto = orderJson["suma_brutto"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
                     created_at = orderJson["created_at"]?.jsonPrimitive?.contentOrNull,
                     numer_zamowienia = orderJson["numer_zamowienia"]?.jsonPrimitive?.intOrNull
                 )
 
-                val clientInfo = orderJson["leady_stolarze"]?.jsonObject
-                val clientName = clientInfo?.get("nazwa_firmy")?.jsonPrimitive?.content ?: "Nieznany klient"
+                val clientName = orderJson["leady_stolarze"]?.jsonObject?.get("nazwa_firmy")?.jsonPrimitive?.contentOrNull ?: "Nieznany"
 
-                val orderItemsArray = orderJson["pozycje_zamowienia"]?.jsonArray
-                val items = orderItemsArray?.map { it.jsonObject }?.map { itemJson ->
-                    OrderItemRecord(
-                        id = itemJson["id"]?.jsonPrimitive?.content,
-                        zamowienieId = itemJson["zamowienie_id"]?.jsonPrimitive?.content,
-                        produktId = itemJson["produkt_id"]?.jsonPrimitive?.content,
-                        kolorId = itemJson["kolor_id"]?.jsonPrimitive?.intOrNull,
-                        ilosc = itemJson["ilosc"]?.jsonPrimitive?.double ?: 0.0,
-                        opakowanie = itemJson["opakowanie"]?.jsonPrimitive?.contentOrNull,
-                        cenaZastosowana = itemJson["cena_zastosowana"]?.jsonPrimitive?.double ?: 0.0,
-                        nazwa = itemJson["nazwa"]?.jsonPrimitive?.contentOrNull,
-                        wartoscNetto = itemJson["wartosc_netto"]?.jsonPrimitive?.doubleOrNull
-                    )
-                } ?: emptyList()
-
-                orderRecord.id?.let { orderId ->
-                    results.add(
-                        OrderWithItemsAndClient(
-                            orderId = orderId,
-                            orderNumber = orderRecord.numer_zamowienia,
-                            createdAt = orderRecord.created_at,
-                            sumaBrutto = orderRecord.sumaBrutto,
-                            klientId = orderRecord.klientId,
-                            clientName = clientName,
-                            handlowiecId = handlowiecId,
-                            items = items
-                        )
-                    )
-                }
+                OrderWithClient(
+                    order = originalOrder,
+                    klient = KlientInfo(nazwaFirmy = clientName)
+                )
             }
-            results
         } catch (e: Exception) {
-            Log.e("LACCO_DEBUG", "Błąd pobierania danych sprzedaży: ${e.message}", e)
+            Log.e("LACCO_DEBUG", "Błąd w getSalesData: ${e.message}")
             emptyList()
         }
     }
@@ -546,41 +584,36 @@ object SupabaseManager {
     /**
      * Pobiera podsumowanie sprzedaży i masę dla handlowca w danym okresie
      */
-    suspend fun getSalesSummary(handlowiecId: String, startDate: String, endDate: String): SalesSummary {
+    suspend fun getSalesSummary(userId: String, start: String, end: String): SalesSummary {
         return try {
-            // Pobieramy zamówienia wraz z ich pozycjami, aby policzyć masę
-            val ordersWithItems = client.from("zamowienia")
-                .select(Columns.raw("suma_brutto, pozycje_zamowienia(ilosc)")) {
-                    filter {
-                        eq("handlowiec_id", handlowiecId)
-                        gte("created_at", startDate)
-                        lte("created_at", endDate)
-                        isIn("status", listOf("NOWE", "W TRAKCIE", "ZREALIZOWANE"))
-                    }
-                }.decodeList<Map<String, Any?>>()
+            // 1. WYWOŁANIE TWOJEJ FUNKCJI (pobieramy liczbę wizyt)
+            val visits = getVisitCount(userId, start, end)
 
-            var turnover = 0.0
-            var mass = 0.0
-
-            ordersWithItems.forEach { order ->
-                turnover += (order["suma_brutto"] as? Double) ?: 0.0
-                val items = order["pozycje_zamowienia"] as? List<Map<String, Any?>>
-                items?.forEach { item ->
-                    mass += (item["ilosc"] as? Double) ?: 0.0
+            // 2. Pobieranie danych o sprzedaży
+            val response = client.from("zamowienia").select(Columns.raw("suma_brutto, pozycje_zamowienia(ilosc)")) {
+                filter {
+                    eq("handlowiec_id", userId)
+                    gte("created_at", "${start}T00:00:00+00:00")
+                    lte("created_at", "${end}T23:59:59+00:00")
+                    isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
                 }
-            }
+            }.decodeList<OrderSummaryResponse>()
 
-            // Pobieramy liczbę wizyt (zakładając, że masz tabelę 'wizyty' lub logi)
-            // Jeśli wizyty trzymasz w 'historia_ruchow' lub dedykowanej tabeli:
-            val visits = getVisitCount(handlowiecId, startDate, endDate)
+            val totalTurnover = response.sumOf { it.sumaBrutto }
+            val totalMass = response.flatMap { it.pozycjeZamowienia }.sumOf { it.ilosc }
 
-            SalesSummary(totalTurnover = turnover, totalMass = mass, visitCount = visits)
+            // 3. Zwracamy obiekt z faktyczną liczbą wizyt
+            SalesSummary(
+                totalTurnover = totalTurnover,
+                totalMass = totalMass,
+                visitCount = visits, // Tu wstawiamy wynik z getVisitCount
+                growthPercentage = null
+            )
         } catch (e: Exception) {
-            Log.e("LACCO_DEBUG", "Błąd SalesSummary: ${e.message}")
-            SalesSummary()
+            Log.e("Lacco_Debug", "Błąd getSalesSummary: ${e.message}")
+            SalesSummary(0.0, 0.0, 0, null)
         }
     }
-
     /**
      * Liczy wizyty u stolarzy w danym okresie.
      * Zakładam istnienie tabeli 'wizyty_log' (jeśli jej nie masz, podaj nazwę tabeli wizyt)
@@ -588,15 +621,25 @@ object SupabaseManager {
 // Wewnątrz obiektu SupabaseManager
     suspend fun getVisitCount(handlowiecId: String, startDate: String, endDate: String): Int {
         return try {
+            // Dodajemy pełny format ISO: 2026-03-24T00:00:00+00:00
+            val startTime = "${startDate}T00:00:00+00:00"
+            val endTime = "${endDate}T23:59:59+00:00"
+
+            Log.d("Lacco_Debug_Supabase", "Liczenie wizyt dla: $handlowiecId w dniach $startTime - $endTime")
+
             val response = client.from("leady_stolarze").select {
                 filter {
                     eq("handlowiec", handlowiecId.trim())
-                    gte("ostatnia_wizyta", startDate)
-                    lte("ostatnia_wizyta", endDate)
+                    gte("ostatnia_wizyta", startTime)
+                    lte("ostatnia_wizyta", endTime)
+                    // Opcjonalnie: eq("czy_odwiedzony", true)
                 }
                 count(io.github.jan.supabase.postgrest.query.Count.EXACT)
             }
-            response.countOrNull()?.toInt() ?: 0
+
+            val count = response.countOrNull()?.toInt() ?: 0
+            Log.d("Lacco_Debug_Supabase", "Znaleziono wizyt: $count")
+            count
         } catch (e: Exception) {
             Log.e("SupabaseManager", "Błąd getVisitCount: ${e.message}")
             0
@@ -606,16 +649,21 @@ object SupabaseManager {
 
     suspend fun getVisitedClientsNames(handlowiecId: String, startDate: String, endDate: String): List<String> {
         return try {
+            val startTime = "${startDate}T00:00:00+00"
+            val endTime = "${endDate}T23:59:59+00"
+            Log.d("Lacco_Debug_Supabase", "FILTR getVisitedClientsNames SQL: $startTime - $endTime")
+
             // Używamy Columns.raw, aby przekazać nazwę kolumny jako String
             val response = client.from("leady_stolarze").select(Columns.raw("nazwa_firmy")) {
                 filter {
                     eq("handlowiec", handlowiecId.trim())
-                    gte("ostatnia_wizyta", startDate)
-                    lte("ostatnia_wizyta", endDate)
+                    gte("ostatnia_wizyta", startTime)
+                    lte("ostatnia_wizyta", endTime)
                 }
             }
-
+            Log.d("Lacco_Debug_Supabase", "getVisitedClientsNames - raw response: ${response.data}")
             val data = response.decodeList<VisitedCompany>()
+            Log.d("Lacco_Debug_Supabase", "getVisitedClientsNames - decoded data: $data")
 
             data.map { it.name }
                 .filter { it.isNotBlank() }
@@ -632,51 +680,85 @@ object SupabaseManager {
      */
     suspend fun getBestClient(handlowiecId: String, startDate: String, endDate: String): ClientSales? {
         return try {
-            val data = client.from("zamowienia")
+            val startTime = "${startDate}T00:00:00+00"
+            val endTime = "${endDate}T23:59:59+00"
+            Log.d("Lacco_Debug_Supabase", "FILTR getBestClient SQL: $startTime - $endTime")
+
+            val response = client.from("zamowienia")
                 .select(Columns.raw("klient_id, suma_brutto, leady_stolarze(nazwa_firmy)")) {
                     filter {
                         eq("handlowiec_id", handlowiecId)
-                        gte("created_at", startDate)
-                        lte("created_at", endDate)
+                        gte("created_at", startTime)
+                        lte("created_at", endTime)
                     }
-                }.decodeList<Map<String, Any?>>()
+                }
+            Log.d("Lacco_Debug_Supabase", "getBestClient - raw response: ${response.data}")
+            val data = response.decodeList<BestClientResponse>() // Zmiana na nową klasę danych
+            Log.d("Lacco_Debug_Supabase", "getBestClient - decoded data: $data")
 
-            val clientTotals = data.groupBy { it["klient_id"] }
-                .mapValues { entry -> entry.value.sumOf { (it["suma_brutto"] as? Double) ?: 0.0 } }
+            val clientTotals = data.groupBy { it.klientId }
+                .mapValues { entry -> entry.value.sumOf { it.sumaBrutto } }
 
             val topClientId = clientTotals.maxByOrNull { it.value }?.key ?: return null
-            val topClientName = (data.find { it["klient_id"] == topClientId }?.get("leady_stolarze") as? Map<*, *>)?.get("nazwa_firmy") as? String
+            val topClientName = data.find { it.klientId == topClientId }?.leadyStolarze?.nazwaFirmy
 
-            ClientSales(topClientId as Int, topClientName ?: "Nieznany", clientTotals[topClientId] ?: 0.0)
-        } catch (e: Exception) { null }
+            ClientSales(topClientId, topClientName ?: "Nieznany", clientTotals[topClientId] ?: 0.0)
+        } catch (e: Exception) { 
+            Log.e("LACCO_DEBUG", "Błąd getBestClient: ${e.message}", e)
+            null
+        }
     }
 
     /**
      * Pobiera najczęściej kupowany produkt (Top produkt)
      */
-    suspend fun getTopProduct(handlowiecId: String, startDate: String, endDate: String): ProductSalesItem? {
+    suspend fun getTopProduct(userId: String, start: String, end: String): ProductSalesItem? {
         return try {
-            val items = client.from("pozycje_zamowienia")
-                .select(Columns.raw("produkt_id, ilosc, nazwa, zamowienia!inner(handlowiec_id, created_at)")) {
-                    filter {
-                        eq("zamowienia.handlowiec_id", handlowiecId)
-                        gte("zamowienia.created_at", startDate)
-                        lte("zamowienia.created_at", endDate)
-                    }
-                }.decodeList<Map<String, Any?>>()
+            val response = client.from("pozycje_zamowienia").select(Columns.raw("ilosc, produkty(nazwa), zamowienia!inner(handlowiec_id, created_at)")) {
+                filter {
+                    eq("zamowienia.handlowiec_id", userId)
+                    gte("zamowienia.created_at", "${start}T00:00:00+00")
+                    lte("zamowienia.created_at", "${end}T23:59:59+00")
+                }
+            }.decodeList<JsonObject>()
 
-            val productTotals = items.groupBy { it["produkt_id"] }
-                .mapValues { entry -> entry.value.sumOf { (it["ilosc"] as? Double) ?: 0.0 } }
+            val productStats = mutableMapOf<String, Double>()
 
-            val topProductId = productTotals.maxByOrNull { it.value }?.key as? String ?: return null
-            val productName = items.find { it["produkt_id"] == topProductId }?.get("nazwa") as? String
+            response.forEach { item ->
+                // KLUCZOWA POPRAWKA: Sprawdzamy czy produkty nie są JsonNull
+                val produktyNode = item["produkty"]
+                if (produktyNode != null && produktyNode !is JsonNull) {
+                    val name = produktyNode.jsonObject["nazwa"]?.jsonPrimitive?.contentOrNull ?: "Nieznany produkt"
+                    val qty = item["ilosc"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    productStats[name] = productStats.getOrDefault(name, 0.0) + qty
+                }
+            }
 
-            ProductSalesItem(
-                topProductId,
-                productName ?: "Produkt",
-                productTotals[topProductId] ?: 0.0
-            )
-        } catch (e: Exception) { null }
+            val top = productStats.maxByOrNull { it.value }
+            if (top != null) {
+// Zamień 0 na "0" (dodaj cudzysłów), aby zgadzał się typ String
+                ProductSalesItem(productId = "0", productName = top.key, totalQuantitySold = top.value)            } else null
+
+        } catch (e: Exception) {
+            Log.e("LACCO_DEBUG", "Błąd getTopProduct: ${e.message}")
+            null
+        }
     }
+    suspend fun getUserGoals(userId: String): SalesGoal? {
+        return try {
+            val response = client.from("sales_goals")
+                .select {
+                    filter {
+                        eq("user_id", userId) // Tutaj 'eq' powinno zostać rozpoznane
+                    }
+                }
+                .decodeSingleOrNull<SalesGoal>()
 
+            Log.d("Lacco_Debug", "Pobrano cel z bazy: $response")
+            response
+        } catch (e: Exception) {
+            Log.e("Lacco_Debug", "Błąd pobierania celów: ${e.message}")
+            null
+        }
+    }
 }

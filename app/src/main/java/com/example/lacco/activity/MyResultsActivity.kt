@@ -4,7 +4,6 @@ import android.animation.ObjectAnimator
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.util.Log
-import android.view.MenuItem
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.ProgressBar
@@ -32,7 +31,7 @@ class MyResultsActivity : AppCompatActivity() {
 
     // Visits Card
     private lateinit var tvVisitsCurrent: TextView
-    private lateinit var tvVisitedCompaniesList: TextView // Poprawione: lista nazw firm
+    private lateinit var tvVisitedCompaniesList: TextView
 
     // Summary Card
     private lateinit var tvCurrentTurnover: TextView
@@ -82,30 +81,25 @@ class MyResultsActivity : AppCompatActivity() {
         toolbar = findViewById(R.id.toolbar)
         scrollView = findViewById(R.id.scrollView)
 
-        // Podsumowanie
         tvCurrentTurnover = findViewById(R.id.tvCurrentTurnover)
         tvTotalMass = findViewById(R.id.tvTotalMass)
         tvTrendIndicator = findViewById(R.id.tvTrendIndicator)
         tvMonthName = findViewById(R.id.tvMonthName)
         tvTotalMassMonthName = findViewById(R.id.tvTotalMassMonthName)
 
-        // Cele
         progressBarFinancialGoal = findViewById(R.id.progressBarFinancialGoal)
         tvFinancialProgress = findViewById(R.id.tvFinancialProgress)
         progressBarVolumeGoal = findViewById(R.id.progressBarVolumeGoal)
         tvVolumeProgress = findViewById(R.id.tvVolumeProgress)
 
-        // MoM
         tvMoMResult = findViewById(R.id.tvMoMResult)
         tvPreviousMonthName = findViewById(R.id.tvPreviousMonthName)
 
-        // Gwiazdy
         tvBestClient = findViewById(R.id.tvBestClient)
         tvTopProduct = findViewById(R.id.tvTopProduct)
 
-        // Aktywność handlowa
         tvVisitsCurrent = findViewById(R.id.tvVisitsCurrent)
-        tvVisitedCompaniesList = findViewById(R.id.tvVisitedCompaniesList) // Powiązanie z nowym ID w XML
+        tvVisitedCompaniesList = findViewById(R.id.tvVisitedCompaniesList)
     }
 
     private fun setupToolbar() {
@@ -120,76 +114,87 @@ class MyResultsActivity : AppCompatActivity() {
     private fun setStaticTexts() {
         val locale = Locale("pl", "PL")
         val now = LocalDate.now()
-        val currentMonth = now.format(DateTimeFormatter.ofPattern("MMMM", locale))
-        val previousMonth = now.minusMonths(1).format(DateTimeFormatter.ofPattern("MMMM", locale))
+        val currentMonth = now.format(DateTimeFormatter.ofPattern("MMMM", locale)).replaceFirstChar { it.uppercase() }
+        val previousMonth = now.minusMonths(1).format(DateTimeFormatter.ofPattern("MMMM", locale)).replaceFirstChar { it.uppercase() }
 
-        val formattedCurrentMonth = currentMonth.replaceFirstChar { it.uppercase() }
-        val formattedPreviousMonth = previousMonth.replaceFirstChar { it.uppercase() }
-
-        tvMonthName.text = formattedCurrentMonth
-        tvTotalMassMonthName.text = formattedCurrentMonth
-        tvPreviousMonthName.text = formattedPreviousMonth
+        tvMonthName.text = currentMonth
+        tvTotalMassMonthName.text = currentMonth
+        tvPreviousMonthName.text = previousMonth
     }
 
     private fun setupObservers() {
-        // 1. Dane bieżącego miesiąca
+        // 1. Cele dynamiczne - pobierane z ViewModelu
+        viewModel.userGoals.observe(this) { goals ->
+            goals?.let {
+                val currentSummary = viewModel.currentMonthSalesSummary.value
+                updateGoals(
+                    currentTurnover = currentSummary?.totalTurnover ?: 0.0,
+                    currentMass = currentSummary?.totalMass ?: 0.0,
+                    targetTurnover = it.financialGoal,
+                    targetMass = it.volumeGoal
+                )
+            }
+        }
+
+        // 2. Dane bieżącego miesiąca
         viewModel.currentMonthSalesSummary.observe(this) { summary ->
             summary?.let {
                 tvCurrentTurnover.text = currencyFormat.format(it.totalTurnover)
                 tvTotalMass.text = "${numberFormat.format(it.totalMass)} kg"
                 tvVisitsCurrent.text = it.visitCount.toString()
-                updateGoals(it.totalTurnover, it.totalMass)
-                calculateTrend()
+
+                // Bezpieczne przypisanie tekstu trendu
+                val trendText = it.growthPercentage ?: "0%"
+                tvTrendIndicator.text = trendText
+
+                // Bezpieczne sprawdzenie koloru
+                val isPositive = trendText.contains("+")
+                tvTrendIndicator.setTextColor(ContextCompat.getColor(this,
+                    if (isPositive) R.color.green_700 else R.color.red_700
+                ))
+
+                tvMoMResult.text = "Zmiana o $trendText względem ubiegłego miesiąca."
+
+                val goals = viewModel.userGoals.value
+                updateGoals(it.totalTurnover, it.totalMass,
+                    goals?.financialGoal ?: 100000.0,
+                    goals?.volumeGoal ?: 5000.0)
             }
         }
 
-        // 2. Dane poprzedniego miesiąca (do trendu)
-        viewModel.previousMonthSalesSummary.observe(this) {
-            calculateTrend()
-        }
+        // 3. Reszta obserwatorów
+        viewModel.previousMonthSalesSummary.observe(this) { calculateTrend() }
 
-        // 3. Gwiazdy i Błędy
-        viewModel.bestClient.observe(this) { client ->
-            tvBestClient.text = client?.clientName ?: "Brak danych"
-        }
+        viewModel.bestClient.observe(this) { it?.let { tvBestClient.text = it.clientName } }
 
-        viewModel.topProduct.observe(this) { product ->
-            tvTopProduct.text = product?.productName ?: "Brak danych"
-        }
+        viewModel.topProduct.observe(this) { it?.let { tvTopProduct.text = it.productName } }
 
-        viewModel.errorMessage.observe(this) { message ->
-            message?.let { showError(it) }
-        }
+        viewModel.errorMessage.observe(this) { it?.let { showError(it) } }
 
-        // 4. NOWOŚĆ: Lista odwiedzonych firm
-// 4. NOWOŚĆ: Lista odwiedzonych firm
         viewModel.visitedCompanies.observe(this) { firmy ->
-            Log.d("Lacco_Debug", "Obserwator firm wykrył zmianę. Liczba firm: ${firmy?.size ?: 0}")
-
             if (!firmy.isNullOrEmpty()) {
-                val seryjnyTekst = firmy.joinToString("\n") { "• $it" }
-                tvVisitedCompaniesList.text = seryjnyTekst
+                // Musisz wyciągnąć pole nazwa_firmy z każdego obiektu!
+                tvVisitedCompaniesList.text = firmy.joinToString("\n") { "• $it" }
                 tvVisitedCompaniesList.visibility = View.VISIBLE
-                Log.d("Lacco_Debug", "Tekst ustawiony: $seryjnyTekst")
             } else {
                 tvVisitedCompaniesList.text = "Brak zarejestrowanych wizyt"
-                Log.d("Lacco_Debug", "Lista firm była pusta lub null")
             }
         }
     }
-    private fun updateGoals(turnover: Double, mass: Double) {
-        val financialGoal = 100000.0
-        val volumeGoal = 5000.0
 
-        val finPercent = ((turnover / financialGoal) * 100).toInt().coerceIn(0, 100)
-        val volPercent = ((mass / volumeGoal) * 100).toInt().coerceIn(0, 100)
+    private fun updateGoals(currentTurnover: Double, currentMass: Double, targetTurnover: Double, targetMass: Double) {
+        val finGoal = if (targetTurnover > 0) targetTurnover else 100000.0
+        val volGoal = if (targetMass > 0) targetMass else 5000.0
+
+        val finPercent = ((currentTurnover / finGoal) * 100).toInt().coerceIn(0, 100)
+        val volPercent = ((currentMass / volGoal) * 100).toInt().coerceIn(0, 100)
 
         animateProgressBar(progressBarFinancialGoal, finPercent)
         tvFinancialProgress.text = "$finPercent%"
 
-        if (finPercent >= 100) {
-            progressBarFinancialGoal.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.green_700))
-        }
+        // Kolorowanie paska (Zielony po osiągnięciu celu)
+        val progressColor = if (finPercent >= 100) R.color.green_700 else R.color.purple_500
+        progressBarFinancialGoal.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, progressColor))
 
         animateProgressBar(progressBarVolumeGoal, volPercent)
         tvVolumeProgress.text = "$volPercent%"
@@ -202,27 +207,16 @@ class MyResultsActivity : AppCompatActivity() {
         if (previous.totalTurnover > 0) {
             val diff = current.totalTurnover - previous.totalTurnover
             val percentChange = (diff / previous.totalTurnover) * 100
-
-            when {
-                diff > 0 -> {
-                    tvTrendIndicator.text = "▲ ${String.format("%.1f%%", percentChange)}"
-                    tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.green_700))
-                    tvMoMResult.text = "Wynik o ${String.format("%.0f%%", percentChange)} lepszy niż w zeszłym miesiącu. Dobra robota!"
-                }
-                diff < 0 -> {
-                    tvTrendIndicator.text = "▼ ${String.format("%.1f%%", Math.abs(percentChange))}"
-                    tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.red_700))
-                    tvMoMResult.text = "Spadek o ${String.format("%.0f%%", Math.abs(percentChange))} względem zeszłego miesiąca."
-                }
-                else -> {
-                    tvTrendIndicator.text = "— 0.0%"
-                    tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.gray_700))
-                    tvMoMResult.text = "Wynik identyczny jak w poprzednim miesiącu."
-                }
+            Log.d("Lacco_Debug", "Trend: Marzec=${current.totalTurnover}, Luty=${previous.totalTurnover}")
+            if (diff > 0) {
+                tvTrendIndicator.text = "▲ ${String.format("%.1f%%", percentChange)}"
+                tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.green_700))
+                tvMoMResult.text = "Wynik o ${String.format("%.0f%%", percentChange)} lepszy niż w zeszłym miesiącu."
+            } else {
+                tvTrendIndicator.text = "▼ ${String.format("%.1f%%", Math.abs(percentChange))}"
+                tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.red_700))
+                tvMoMResult.text = "Spadek o ${String.format("%.0f%%", Math.abs(percentChange))} względem zeszłego miesiąca."
             }
-        } else {
-            tvTrendIndicator.text = "Nowy okres"
-            tvMoMResult.text = "Brak danych historycznych do porównania."
         }
     }
 
@@ -234,8 +228,7 @@ class MyResultsActivity : AppCompatActivity() {
     }
 
     private fun showError(message: String) {
-        val rootLayout = findViewById<View>(android.R.id.content)
-        Snackbar.make(rootLayout, message, Snackbar.LENGTH_LONG)
+        Snackbar.make(findViewById(android.R.id.content), message, Snackbar.LENGTH_LONG)
             .setBackgroundTint(ContextCompat.getColor(this, R.color.red_700))
             .show()
     }

@@ -7,7 +7,8 @@ import com.example.lacco.internet.OrderItemRecord
 data class SalesSummary(
     val totalTurnover: Double = 0.0,
     val totalMass: Double = 0.0,
-    val visitCount: Int = 0 // Dodajemy to pole dla UI
+    val visitCount: Int = 0,
+    val growthPercentage: String? = null // Dodano pole dla dynamiki
 )
 
 @Serializable

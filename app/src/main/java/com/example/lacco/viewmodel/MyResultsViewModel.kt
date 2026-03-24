@@ -6,16 +6,19 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.lacco.data.ClientSales
-import com.example.lacco.data.OrderWithItemsAndClient
 import com.example.lacco.data.ProductSalesItem
 import com.example.lacco.data.SalesSummary
+import com.example.lacco.internet.SalesGoal
 import com.example.lacco.internet.SupabaseManager
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters.previous
+import java.util.concurrent.ThreadLocalRandom.current
 
 class MyResultsViewModel : ViewModel() {
 
+    // --- STRUKTURA LIVEDATA ---
     private val _currentMonthSalesSummary = MutableLiveData<SalesSummary>()
     val currentMonthSalesSummary: LiveData<SalesSummary> = _currentMonthSalesSummary
 
@@ -31,98 +34,86 @@ class MyResultsViewModel : ViewModel() {
     private val _errorMessage = MutableLiveData<String?>()
     val errorMessage: LiveData<String?> = _errorMessage
 
-
     private val _visitedCompanies = MutableLiveData<List<String>>()
     val visitedCompanies: LiveData<List<String>> = _visitedCompanies
 
+    private val _userGoals = MutableLiveData<SalesGoal>()
+    val userGoals: LiveData<SalesGoal> = _userGoals
+
+    // --- GŁÓWNA FUNKCJA POBIERANIA ---
     fun fetchResults() {
         viewModelScope.launch {
-            val userId = SupabaseManager.getCurrentUserId()
-            if (userId == null) {
-                _errorMessage.postValue("Błąd: Użytkownik nie jest zalogowany.")
-                return@launch
+            try {
+                val userId = SupabaseManager.getCurrentUserId() ?: run {
+                    Log.e("Lacco_Debug", "Brak ID użytkownika. Nie można pobrać wyników.")
+                    _errorMessage.postValue("Błąd: Brak ID użytkownika.")
+                    return@launch
+                }
+                val now = LocalDate.now()
+                val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+                // Daty dla bieżącego miesiąca
+                val currentStart = now.withDayOfMonth(1).format(formatter)
+                val currentEnd = now.withDayOfMonth(now.lengthOfMonth()).format(formatter)
+
+                // 2. Daty dla LUTEGO (Poprzedni) - KLUCZOWA POPRAWKA
+                val lastMonth = LocalDate.now().minusMonths(1)
+                val prevStart = lastMonth.withDayOfMonth(1).toString() // 2026-02-01
+                val prevEnd = lastMonth.withDayOfMonth(lastMonth.lengthOfMonth()).toString() // 2026-02-28
+
+                Log.d("Lacco_Debug", "Pobieram dane dla użytkownika: $userId od $currentStart do $currentEnd")
+
+                // Pobieranie podsumowania sprzedaży dla bieżącego i poprzedniego miesiąca
+                val currentSummaryFromSupabase = SupabaseManager.getSalesSummary(userId, currentStart, currentEnd)
+                Log.d("Lacco_Debug", "currentSummaryFromSupabase: $currentSummaryFromSupabase")
+
+                val prevSummaryFromSupabase = SupabaseManager.getSalesSummary(userId, prevStart, prevEnd)
+                Log.d("Lacco_Debug", "prevSummaryFromSupabase: $prevSummaryFromSupabase")
+
+                // Obliczanie dynamiki na podstawie wartości z SupabaseManager
+                val currentSum = currentSummaryFromSupabase.totalTurnover
+                val prevSum = prevSummaryFromSupabase.totalTurnover
+                val dynamicsLabel = calculateDynamics(currentSum, prevSum)
+                Log.d("Lacco_Debug", "Obliczona dynamika: $dynamicsLabel (Bieżąca suma: $currentSum, Poprzednia suma: $prevSum)")
+
+                _currentMonthSalesSummary.postValue(
+                    currentSummaryFromSupabase.copy(growthPercentage = dynamicsLabel)
+                )
+                Log.d("Lacco_Debug", "Ustawiono summary: $currentSummaryFromSupabase")
+                _previousMonthSalesSummary.postValue(prevSummaryFromSupabase)
+                Log.d("Lacco_Debug", "Ustawiono _previousMonthSalesSummary: ${_previousMonthSalesSummary.value}")
+
+                val bestClientResult = SupabaseManager.getBestClient(userId, currentStart, currentEnd)
+                _bestClient.postValue(bestClientResult)
+                Log.d("Lacco_Debug", "Pobrano BestClient: $bestClientResult") // Logujesz wynik z Supabase, nie LiveData
+
+                val topProductResult = SupabaseManager.getTopProduct(userId, currentStart, currentEnd)
+                _topProduct.postValue(topProductResult)
+                Log.d("Lacco_Debug", "Ustawiono _topProduct: ${_topProduct.value}")
+
+                // Pobieranie odwiedzonych firm
+                val visited = SupabaseManager.getVisitedClientsNames(userId, currentStart, currentEnd)
+                _visitedCompanies.postValue(visited)
+                Log.d("Lacco_Debug", "Ustawiono _visitedCompanies: ${_visitedCompanies.value}")
+
+                Log.d("Lacco_Debug", "Suma Marzec: ${currentSummaryFromSupabase.totalTurnover}, Suma Luty: ${prevSummaryFromSupabase.totalTurnover}, Dynamika: $dynamicsLabel")
+
+            } catch (e: Exception) {
+                _errorMessage.postValue("Błąd: ${e.message}")
+                Log.e("Lacco_Debug", "Błąd w fetchResults: ${e.message}", e)
             }
-
-            val now = LocalDate.now()
-            val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-
-            // --- DANE BIEŻĄCEGO MIESIĄCA (MARZEC) ---
-            val currentStart = now.withDayOfMonth(1).format(formatter)
-            val currentEnd = now.withDayOfMonth(now.lengthOfMonth()).format(formatter)
-
-            Log.d("Lacco_Debug", "Pobieram Marzec: $currentStart do $currentEnd")
-
-            // 1. Pobieramy zamówienia i wizyty (licznik)
-            val currentOrders = SupabaseManager.getSalesDataForPeriod(userId, currentStart, currentEnd)
-            val currentVisitsCount = SupabaseManager.getVisitCount(userId, currentStart, currentEnd)
-
-            // 2. NOWOŚĆ: Pobieramy listę nazw firm odwiedzonych w tym miesiącu
-            val companies = SupabaseManager.getVisitedClientsNames(userId, currentStart, currentEnd)
-            _visitedCompanies.postValue(companies) // To LiveData obsłużysz w Activity
-
-            // 3. Składamy podsumowanie bieżące
-            val currentSummary = calculateSalesSummary(currentOrders).copy(
-                visitCount = currentVisitsCount
-            )
-
-            _currentMonthSalesSummary.postValue(currentSummary)
-            _bestClient.postValue(findBestClient(currentOrders))
-            _topProduct.postValue(findTopProduct(currentOrders))
-
-
-            // --- DANE POPRZEDNIEGO MIESIĄCA (LUTY) ---
-            // Pobieramy je TYLKO do celów porównawczych (strzałki trendu ▲/▼)
-            val prevMonth = now.minusMonths(1)
-            val prevStart = prevMonth.withDayOfMonth(1).format(formatter)
-            val prevEnd = prevMonth.withDayOfMonth(prevMonth.lengthOfMonth()).format(formatter)
-
-            val prevOrders = SupabaseManager.getSalesDataForPeriod(userId, prevStart, prevEnd)
-            val prevVisitsCount = SupabaseManager.getVisitCount(userId, prevStart, prevEnd)
-
-            val prevSummary = calculateSalesSummary(prevOrders).copy(
-                visitCount = prevVisitsCount
-            )
-
-            // Wysyłamy, aby funkcja calculateTrend() w Activity miała punkt odniesienia
-            _previousMonthSalesSummary.postValue(prevSummary)
         }
     }
-    private fun calculateSalesSummary(orders: List<OrderWithItemsAndClient>): SalesSummary {
-        var totalTurnover = 0.0
-        var totalMass = 0.0
 
-        orders.forEach { order ->
-            totalTurnover += order.sumaBrutto ?: 0.0
-            order.items.forEach { item ->
-                totalMass += item.ilosc
-            }
+    // --- FUNKCJE POMOCNICZE (OBLICZENIA) ---
+    private fun calculateDynamics(current: Double, previous: Double): String {
+    return when {
+        previous <= 0.0 -> if (current > 0.0) "+100%" else "0,0%"
+        else -> {
+            val growth = ((current - previous) / previous) * 100
+            val sign = if (growth > 0) "+" else ""
+            "$sign${String.format("%.1f", growth)}%"
         }
-        return SalesSummary(totalTurnover, totalMass)
-    }
-
-    private fun findBestClient(orders: List<OrderWithItemsAndClient>): ClientSales? {
-        return orders.groupBy { it.klientId } // Group by client ID
-            .map { (klientId, clientOrders) ->
-                ClientSales(
-                    clientId = klientId,
-                    clientName = clientOrders.first().clientName,
-                    totalSales = clientOrders.sumOf { it.sumaBrutto ?: 0.0 }
-                )
-            }
-            .maxByOrNull { it.totalSales }
-    }
-
-    private fun findTopProduct(orders: List<OrderWithItemsAndClient>): ProductSalesItem? {
-        return orders.flatMap { it.items }
-            .groupBy { it.nazwa ?: "Nieznany Produkt" } // Group by product name
-            .map { (productName, items) ->
-                // product ID is optional, using first item's product ID for now
-                ProductSalesItem(
-                    productId = items.first().produktId ?: "unknown",
-                    productName = productName,
-                    totalQuantitySold = items.sumOf { it.ilosc }
-                )
-            }
-            .maxByOrNull { it.totalQuantitySold }
     }
 }
+    }
