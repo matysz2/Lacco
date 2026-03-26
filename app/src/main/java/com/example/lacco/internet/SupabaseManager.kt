@@ -116,7 +116,7 @@ data class OrderItemRecord(
     @SerialName("wartosc_netto")
     val wartoscNetto: Double? = 0.0,
 
-   @Transient
+    @Transient
     val produkty: ProduktRelacja? = null
 )
 @Serializable
@@ -536,27 +536,24 @@ object SupabaseManager {
         endDate: String
     ): List<OrderWithClient> {
         return try {
-            // KLUCZ: Wymuszenie formatu ISO z czasem i strefą UTC (+00)
-            // Bez tego baza może ignorować filtr endDate i zwracać wszystkie nowsze rekordy
+            // Kluczowe dla Supabase: wymuszenie pełnego zakresu doby
             val startTime = "${startDate}T00:00:00+00"
             val endTime = "${endDate}T23:59:59+00"
 
-            Log.d("LACCO_Debug_Supabase", "FILTR getSalesDataForPeriod SQL: $startTime - $endTime")
+            Log.d("Lacco_Debug", "Pobieranie zamówień: $startTime do $endTime")
 
             val response = client.from("zamowienia")
                 .select(Columns.raw("*, leady_stolarze(nazwa_firmy)")) {
                     filter {
                         eq("handlowiec_id", handlowiecId)
-                        gte("created_at", startTime) // Większe lub równe początkowi miesiąca
-                        lte("created_at", endTime)   // Mniejsze lub równe końcowi miesiąca
+                        gte("created_at", startTime)
+                        lte("created_at", endTime)
                         isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
                     }
                 }
 
             val ordersJson = response.decodeList<JsonObject>()
-            Log.d("Lacco_Debug_Supabase", "getSalesDataForPeriod - ordersJson: $ordersJson")
 
-            // Mapowanie do Twojego oryginalnego modelu (z polem .order)
             ordersJson.map { orderJson ->
                 val originalOrder = OrderRecord(
                     id = orderJson["id"]?.jsonPrimitive?.content ?: "",
@@ -575,7 +572,7 @@ object SupabaseManager {
                 )
             }
         } catch (e: Exception) {
-            Log.e("LACCO_DEBUG", "Błąd w getSalesData: ${e.message}")
+            Log.e("Lacco_Debug", "Błąd getSalesDataForPeriod: ${e.message}")
             emptyList()
         }
     }
@@ -586,31 +583,34 @@ object SupabaseManager {
      */
     suspend fun getSalesSummary(userId: String, start: String, end: String): SalesSummary {
         return try {
-            // 1. WYWOŁANIE TWOJEJ FUNKCJI (pobieramy liczbę wizyt)
             val visits = getVisitCount(userId, start, end)
 
-            // 2. Pobieranie danych o sprzedaży
-            val response = client.from("zamowienia").select(Columns.raw("suma_brutto, pozycje_zamowienia(ilosc)")) {
-                filter {
-                    eq("handlowiec_id", userId)
-                    gte("created_at", "${start}T00:00:00+00:00")
-                    lte("created_at", "${end}T23:59:59+00:00")
-                    isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
-                }
-            }.decodeList<OrderSummaryResponse>()
+            // Precyzyjne formatowanie czasu dla Supabase (UTC)
+            val startTime = "${start}T00:00:00+00"
+            val endTime = "${end}T23:59:59+00"
+
+            val response = client.from("zamowienia")
+                .select(Columns.raw("suma_brutto, pozycje_zamowienia(ilosc)")) {
+                    filter {
+                        eq("handlowiec_id", userId)
+                        gte("created_at", startTime)
+                        lte("created_at", endTime)
+                        isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
+                    }
+                }.decodeList<OrderSummaryResponse>()
 
             val totalTurnover = response.sumOf { it.sumaBrutto }
+            // Obliczanie sumy kilogramów (masy) z pozycji zamówienia
             val totalMass = response.flatMap { it.pozycjeZamowienia }.sumOf { it.ilosc }
 
-            // 3. Zwracamy obiekt z faktyczną liczbą wizyt
             SalesSummary(
                 totalTurnover = totalTurnover,
                 totalMass = totalMass,
-                visitCount = visits, // Tu wstawiamy wynik z getVisitCount
-                growthPercentage = null
+                visitCount = visits,
+                growthPercentage = null // Wyliczane w ViewModelu
             )
         } catch (e: Exception) {
-            Log.e("Lacco_Debug", "Błąd getSalesSummary: ${e.message}")
+            Log.e("Lacco_Debug", "Błąd getSalesSummary ($start - $end): ${e.message}")
             SalesSummary(0.0, 0.0, 0, null)
         }
     }
@@ -703,7 +703,7 @@ object SupabaseManager {
             val topClientName = data.find { it.klientId == topClientId }?.leadyStolarze?.nazwaFirmy
 
             ClientSales(topClientId, topClientName ?: "Nieznany", clientTotals[topClientId] ?: 0.0)
-        } catch (e: Exception) { 
+        } catch (e: Exception) {
             Log.e("LACCO_DEBUG", "Błąd getBestClient: ${e.message}", e)
             null
         }

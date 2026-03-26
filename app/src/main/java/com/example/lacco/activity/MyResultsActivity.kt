@@ -23,38 +23,29 @@ import java.util.Locale
 
 class MyResultsActivity : AppCompatActivity() {
 
+    // Inicjalizacja ViewModelu - upewnij się, że masz zależności ktx w build.gradle
     private val viewModel: MyResultsViewModel by viewModels()
 
-    // UI Elements
+    // Elementy UI
     private lateinit var toolbar: Toolbar
     private lateinit var scrollView: NestedScrollView
-
-    // Visits Card
     private lateinit var tvVisitsCurrent: TextView
     private lateinit var tvVisitedCompaniesList: TextView
-
-    // Summary Card
     private lateinit var tvCurrentTurnover: TextView
     private lateinit var tvTotalMass: TextView
     private lateinit var tvTrendIndicator: TextView
     private lateinit var tvMonthName: TextView
     private lateinit var tvTotalMassMonthName: TextView
-
-    // Goals Card
     private lateinit var progressBarFinancialGoal: ProgressBar
     private lateinit var tvFinancialProgress: TextView
     private lateinit var progressBarVolumeGoal: ProgressBar
     private lateinit var tvVolumeProgress: TextView
-
-    // Analysis Card
     private lateinit var tvMoMResult: TextView
     private lateinit var tvPreviousMonthName: TextView
-
-    // Stars Card
     private lateinit var tvBestClient: TextView
     private lateinit var tvTopProduct: TextView
 
-    // Formatters
+    // Formatowanie waluty i liczb (PLN / kg)
     private val currencyFormat = NumberFormat.getCurrencyInstance(Locale("pl", "PL"))
     private val numberFormat = NumberFormat.getNumberInstance(Locale("pl", "PL"))
 
@@ -65,39 +56,34 @@ class MyResultsActivity : AppCompatActivity() {
         try {
             initViews()
             setupToolbar()
-            setupObservers()
             setStaticTexts()
+            setupObservers()
 
-            // Rozpoczęcie pobierania danych
+            // WYWOŁANIE METODY Z VIEWMODELU
             viewModel.fetchResults()
 
         } catch (e: Exception) {
-            Log.e("Lacco_Debug", "Błąd podczas inicjalizacji Activity: ${e.message}")
-            showError("Wystąpił nieoczekiwany błąd podczas ładowania widoku.")
+            Log.e("Lacco_Debug", "Błąd inicjalizacji: ${e.message}")
+            showError("Nie udało się załadować raportu.")
         }
     }
 
     private fun initViews() {
         toolbar = findViewById(R.id.toolbar)
         scrollView = findViewById(R.id.scrollView)
-
         tvCurrentTurnover = findViewById(R.id.tvCurrentTurnover)
         tvTotalMass = findViewById(R.id.tvTotalMass)
         tvTrendIndicator = findViewById(R.id.tvTrendIndicator)
         tvMonthName = findViewById(R.id.tvMonthName)
         tvTotalMassMonthName = findViewById(R.id.tvTotalMassMonthName)
-
         progressBarFinancialGoal = findViewById(R.id.progressBarFinancialGoal)
         tvFinancialProgress = findViewById(R.id.tvFinancialProgress)
         progressBarVolumeGoal = findViewById(R.id.progressBarVolumeGoal)
         tvVolumeProgress = findViewById(R.id.tvVolumeProgress)
-
         tvMoMResult = findViewById(R.id.tvMoMResult)
         tvPreviousMonthName = findViewById(R.id.tvPreviousMonthName)
-
         tvBestClient = findViewById(R.id.tvBestClient)
         tvTopProduct = findViewById(R.id.tvTopProduct)
-
         tvVisitsCurrent = findViewById(R.id.tvVisitsCurrent)
         tvVisitedCompaniesList = findViewById(R.id.tvVisitedCompaniesList)
     }
@@ -123,108 +109,81 @@ class MyResultsActivity : AppCompatActivity() {
     }
 
     private fun setupObservers() {
-        // 1. Cele dynamiczne - pobierane z ViewModelu
-        viewModel.userGoals.observe(this) { goals ->
-            goals?.let {
-                val currentSummary = viewModel.currentMonthSalesSummary.value
-                updateGoals(
-                    currentTurnover = currentSummary?.totalTurnover ?: 0.0,
-                    currentMass = currentSummary?.totalMass ?: 0.0,
-                    targetTurnover = it.financialGoal,
-                    targetMass = it.volumeGoal
-                )
-            }
-        }
-
-        // 2. Dane bieżącego miesiąca
+        // Obserwowanie głównego podsumowania (Obecny miesiąc)
         viewModel.currentMonthSalesSummary.observe(this) { summary ->
             summary?.let {
                 tvCurrentTurnover.text = currencyFormat.format(it.totalTurnover)
                 tvTotalMass.text = "${numberFormat.format(it.totalMass)} kg"
                 tvVisitsCurrent.text = it.visitCount.toString()
 
-                // Bezpieczne przypisanie tekstu trendu
-                val trendText = it.growthPercentage ?: "0%"
-                tvTrendIndicator.text = trendText
+                // Obsługa trendu (procenty obliczone w ViewModel)
+                val trend = it.growthPercentage ?: "0.0%"
+                val isNegative = trend.contains("-")
 
-                // Bezpieczne sprawdzenie koloru
-                val isPositive = trendText.contains("+")
+                tvTrendIndicator.text = if (isNegative) "▼ $trend" else "▲ $trend"
                 tvTrendIndicator.setTextColor(ContextCompat.getColor(this,
-                    if (isPositive) R.color.green_700 else R.color.red_700
-                ))
+                    if (isNegative) R.color.red_700 else R.color.green_700))
 
-                tvMoMResult.text = "Zmiana o $trendText względem ubiegłego miesiąca."
+                tvMoMResult.text = "Zmiana o $trend względem ubiegłego miesiąca."
 
+                // Odświeżenie pasków postępu
                 val goals = viewModel.userGoals.value
-                updateGoals(it.totalTurnover, it.totalMass,
-                    goals?.financialGoal ?: 100000.0,
-                    goals?.volumeGoal ?: 5000.0)
+                updateGoals(it.totalTurnover, it.totalMass, goals?.financialGoal ?: 0.0, goals?.volumeGoal ?: 0.0)
             }
         }
 
-        // 3. Reszta obserwatorów
-        viewModel.previousMonthSalesSummary.observe(this) { calculateTrend() }
+        // Obserwowanie celów
+        viewModel.userGoals.observe(this) { goals ->
+            goals?.let {
+                val current = viewModel.currentMonthSalesSummary.value
+                updateGoals(current?.totalTurnover ?: 0.0, current?.totalMass ?: 0.0, it.financialGoal, it.volumeGoal)
+            }
+        }
 
-        viewModel.bestClient.observe(this) { it?.let { tvBestClient.text = it.clientName } }
+        // Gwiazdy miesiąca (Klient i Produkt)
+        viewModel.bestClient.observe(this) { client ->
+            tvBestClient.text = client?.clientName ?: "Brak danych"
+        }
 
-        viewModel.topProduct.observe(this) { it?.let { tvTopProduct.text = it.productName } }
+        viewModel.topProduct.observe(this) { product ->
+            tvTopProduct.text = product?.productName ?: "Brak danych"
+        }
 
-        viewModel.errorMessage.observe(this) { it?.let { showError(it) } }
-
+        // Lista wizyt
         viewModel.visitedCompanies.observe(this) { firmy ->
             if (!firmy.isNullOrEmpty()) {
-                // Musisz wyciągnąć pole nazwa_firmy z każdego obiektu!
                 tvVisitedCompaniesList.text = firmy.joinToString("\n") { "• $it" }
                 tvVisitedCompaniesList.visibility = View.VISIBLE
             } else {
-                tvVisitedCompaniesList.text = "Brak zarejestrowanych wizyt"
+                tvVisitedCompaniesList.text = "Brak wizyt w tym okresie"
             }
         }
+
+        // Błędy
+        viewModel.errorMessage.observe(this) { it?.let { showError(it) } }
     }
 
     private fun updateGoals(currentTurnover: Double, currentMass: Double, targetTurnover: Double, targetMass: Double) {
-        val finGoal = if (targetTurnover > 0) targetTurnover else 100000.0
-        val volGoal = if (targetMass > 0) targetMass else 5000.0
+        // Domyślne cele, jeśli w bazie jest 0 (perspektywiczne podejście)
+        val safeFin = if (targetTurnover > 0.0) targetTurnover else 100000.0
+        val safeVol = if (targetMass > 0.0) targetMass else 5000.0
 
-        val finPercent = ((currentTurnover / finGoal) * 100).toInt().coerceIn(0, 100)
-        val volPercent = ((currentMass / volGoal) * 100).toInt().coerceIn(0, 100)
+        val finPercent = ((currentTurnover / safeFin) * 100).toInt().coerceIn(0, 100)
+        val volPercent = ((currentMass / safeVol) * 100).toInt().coerceIn(0, 100)
 
         animateProgressBar(progressBarFinancialGoal, finPercent)
         tvFinancialProgress.text = "$finPercent%"
-
-        // Kolorowanie paska (Zielony po osiągnięciu celu)
-        val progressColor = if (finPercent >= 100) R.color.green_700 else R.color.purple_500
-        progressBarFinancialGoal.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, progressColor))
 
         animateProgressBar(progressBarVolumeGoal, volPercent)
         tvVolumeProgress.text = "$volPercent%"
     }
 
-    private fun calculateTrend() {
-        val current = viewModel.currentMonthSalesSummary.value ?: return
-        val previous = viewModel.previousMonthSalesSummary.value ?: return
-
-        if (previous.totalTurnover > 0) {
-            val diff = current.totalTurnover - previous.totalTurnover
-            val percentChange = (diff / previous.totalTurnover) * 100
-            Log.d("Lacco_Debug", "Trend: Marzec=${current.totalTurnover}, Luty=${previous.totalTurnover}")
-            if (diff > 0) {
-                tvTrendIndicator.text = "▲ ${String.format("%.1f%%", percentChange)}"
-                tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.green_700))
-                tvMoMResult.text = "Wynik o ${String.format("%.0f%%", percentChange)} lepszy niż w zeszłym miesiącu."
-            } else {
-                tvTrendIndicator.text = "▼ ${String.format("%.1f%%", Math.abs(percentChange))}"
-                tvTrendIndicator.setTextColor(ContextCompat.getColor(this, R.color.red_700))
-                tvMoMResult.text = "Spadek o ${String.format("%.0f%%", Math.abs(percentChange))} względem zeszłego miesiąca."
-            }
-        }
-    }
-
     private fun animateProgressBar(progressBar: ProgressBar, toProgress: Int) {
-        val animation = ObjectAnimator.ofInt(progressBar, "progress", 0, toProgress)
-        animation.duration = 1000
-        animation.interpolator = DecelerateInterpolator()
-        animation.start()
+        ObjectAnimator.ofInt(progressBar, "progress", progressBar.progress, toProgress).apply {
+            duration = 1000
+            interpolator = DecelerateInterpolator()
+            start()
+        }
     }
 
     private fun showError(message: String) {
@@ -234,7 +193,7 @@ class MyResultsActivity : AppCompatActivity() {
     }
 
     override fun onSupportNavigateUp(): Boolean {
-        onBackPressedDispatcher.onBackPressed()
+        finish()
         return true
     }
 }

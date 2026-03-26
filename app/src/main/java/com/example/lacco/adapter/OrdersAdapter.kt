@@ -11,6 +11,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.lacco.R
 import com.example.lacco.internet.OrderWithClient
 import java.text.SimpleDateFormat
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 import java.util.*
 
 class OrdersAdapter(private val onClick: (OrderWithClient) -> Unit) :
@@ -65,16 +68,24 @@ class OrdersAdapter(private val onClick: (OrderWithClient) -> Unit) :
      * Formatuje datę z ISO (Supabase) na czytelny format polski.
      */
     private fun formatujDate(isoString: String?): String {
-        if (isoString == null) return "---"
+        if (isoString.isNullOrBlank()) return "---"
         return try {
-            // Supabase zwraca format ISO8601, np. 2026-03-16T21:00:00
-            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
-            val formatter = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
-            val date = parser.parse(isoString)
-            formatter.format(date ?: Date())
+            // OffsetDateTime automatycznie rozumie format ISO8601 z Supabase (z 'Z' lub offsetem)
+            val odt = OffsetDateTime.parse(isoString)
+            val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.getDefault())
+            odt.format(formatter)
         } catch (e: Exception) {
-            // Fallback: jeśli parser zawiedzie, bierzemy pierwsze 10 znaków (data bez godziny)
-            isoString.take(10)
+            // Fallback: jeśli to prosty string bez strefy, próbujemy LocalDateTime
+            try {
+                val ldt = LocalDateTime.parse(isoString)
+                ldt.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+            } catch (e2: Exception) {
+                // Ostateczny ratunek: wycinamy RRRR-MM-DD i zamieniamy na DD.MM.RRRR
+                if (isoString.length >= 10) {
+                    val parts = isoString.take(10).split("-")
+                    if (parts.size == 3) "${parts[2]}.${parts[1]}.${parts[0]}" else isoString.take(10)
+                } else isoString ?: "---"
+            }
         }
     }
 
