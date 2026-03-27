@@ -22,6 +22,7 @@ import com.example.lacco.data.OrderWithItemsAndClient // New import
 import com.example.lacco.data.ProductSalesItem
 import com.example.lacco.data.SalesSummary
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
+import java.time.LocalDate
 
 // --- MODELE DANYCH ---
 
@@ -44,6 +45,11 @@ data class ColorRecord(
 data class VisitedCompany(
     @kotlinx.serialization.SerialName("nazwa_firmy")
     val name: String
+)
+@Serializable
+data class VisitResponse(
+    @SerialName("id") val id: Int,
+    @SerialName("ostatnia_wizyta") val ostatniaWizyta: String? = null
 )
 @Serializable
 data class N8nResponse(
@@ -172,12 +178,14 @@ data class AiChatHistory(
 // --- NOWE KLASY DANYCH DLA DESERIALIZACJI ZAPYTANIA SALES SUMMARY ---
 @Serializable
 data class OrderSummaryResponse(
-    @SerialName("suma_brutto")
-    val sumaBrutto: Double = 0.0,
-    @SerialName("pozycje_zamowienia")
-    val pozycjeZamowienia: List<OrderItemSummary> = emptyList()
+    @SerialName("suma_brutto") val sumaBrutto: Double,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("pozycje_zamowienia") val pozycjeZamowienia: List<PositionQuantity> = emptyList()
 )
-
+@Serializable
+data class PositionQuantity(
+    val ilosc: Double
+)
 @Serializable
 data class OrderItemSummary(
     val ilosc: Double = 0.0
@@ -532,15 +540,19 @@ object SupabaseManager {
     // --- NOWA FUNKCJA DLA MODUŁU 'MOJE WYNIKI' ---
     suspend fun getSalesDataForPeriod(
         handlowiecId: String,
-        startDate: String,
-        endDate: String
+        startDate: String, // Ten argument nazywa się 'startDate'
+        endDate: String    // Ten argument nazywa się 'endDate'
     ): List<OrderWithClient> {
         return try {
-            // Kluczowe dla Supabase: wymuszenie pełnego zakresu doby
-            val startTime = "${startDate}T00:00:00+00"
-            val endTime = "${endDate}T23:59:59+00"
+            // Poprawa: używamy nazw 'startDate' i 'endDate' z argumentów powyżej
+            val startTime = "${startDate}T00:00:00Z"
+            val endTime = "${endDate}T23:59:59Z"
 
             Log.d("Lacco_Debug", "Pobieranie zamówień: $startTime do $endTime")
+
+
+
+            // ... reszta kodu mapująca response
 
             val response = client.from("zamowienia")
                 .select(Columns.raw("*, leady_stolarze(nazwa_firmy)")) {
@@ -583,34 +595,32 @@ object SupabaseManager {
      */
     suspend fun getSalesSummary(userId: String, start: String, end: String): SalesSummary {
         return try {
-            val visits = getVisitCount(userId, start, end)
-
-            // Precyzyjne formatowanie czasu dla Supabase (UTC)
-            val startTime = "${start}T00:00:00+00"
-            val endTime = "${end}T23:59:59+00"
-
-            val response = client.from("zamowienia")
-                .select(Columns.raw("suma_brutto, pozycje_zamowienia(ilosc)")) {
-                    filter {
-                        eq("handlowiec_id", userId)
-                        gte("created_at", startTime)
-                        lte("created_at", endTime)
-                        isIn("status", listOf("ZREALIZOWANE", "W TRAKCIE", "NOWE"))
-                    }
+            // 1. Pobieramy zamówienia
+            val allOrders = client.from("zamowienia")
+                .select(Columns.raw("created_at, suma_brutto, pozycje_zamowienia(ilosc)")) {
+                    filter { eq("handlowiec_id", userId) }
                 }.decodeList<OrderSummaryResponse>()
 
-            val totalTurnover = response.sumOf { it.sumaBrutto }
-            // Obliczanie sumy kilogramów (masy) z pozycji zamówienia
-            val totalMass = response.flatMap { it.pozycjeZamowienia }.sumOf { it.ilosc }
+            // 2. Filtrujemy dokładnie po tym, co przysłał ViewModel (który już uciął datę do dzisiaj)
+            val filteredOrders = allOrders.filter { order ->
+                val orderDate = order.createdAt.take(10)
+                orderDate >= start && orderDate <= end
+            }
+
+            val visitsCount = getVisitCount(userId, start, end)
+            val totalTurnover = filteredOrders.sumOf { it.sumaBrutto }
+            val totalMass = filteredOrders.flatMap { it.pozycjeZamowienia }.sumOf { it.ilosc }
+
+            Log.d("Lacco_Summary", "Wykorzystany zakres: $start - $end | Obrót: $totalTurnover")
 
             SalesSummary(
                 totalTurnover = totalTurnover,
                 totalMass = totalMass,
-                visitCount = visits,
-                growthPercentage = null // Wyliczane w ViewModelu
+                visitCount = visitsCount,
+                growthPercentage = null
             )
         } catch (e: Exception) {
-            Log.e("Lacco_Debug", "Błąd getSalesSummary ($start - $end): ${e.message}")
+            Log.e("Lacco_Error", "Błąd: ${e.message}")
             SalesSummary(0.0, 0.0, 0, null)
         }
     }
@@ -618,28 +628,44 @@ object SupabaseManager {
      * Liczy wizyty u stolarzy w danym okresie.
      * Zakładam istnienie tabeli 'wizyty_log' (jeśli jej nie masz, podaj nazwę tabeli wizyt)
      */
-// Wewnątrz obiektu SupabaseManager
+    private fun getMonthRange(date: LocalDate): Pair<String, String> {
+        val today = LocalDate.now()
+        val start = date.withDayOfMonth(1).toString()
+
+        // Logika: Jeśli sprawdzamy obecny miesiąc, zakończ na 'dzisiaj'.
+        // Jeśli sprawdzamy przeszły miesiąc, zakończ na tym samym dniu co dziś (MTD).
+        val end = if (date.month == today.month && date.year == today.year) {
+            today.toString()
+        } else {
+            // Porównanie Month-to-Date dla poprzednich miesięcy
+            val dayToCompare = minOf(today.dayOfMonth, date.lengthOfMonth())
+            date.withDayOfMonth(dayToCompare).toString()
+        }
+
+        return Pair(start, end)
+    }
+
     suspend fun getVisitCount(handlowiecId: String, startDate: String, endDate: String): Int {
         return try {
-            // Dodajemy pełny format ISO: 2026-03-24T00:00:00+00:00
-            val startTime = "${startDate}T00:00:00+00:00"
-            val endTime = "${endDate}T23:59:59+00:00"
+            Log.d("Lacco_Debug_Supabase", "Pobieranie wizyt do policzenia: $handlowiecId ($startDate - $endDate)")
 
-            Log.d("Lacco_Debug_Supabase", "Liczenie wizyt dla: $handlowiecId w dniach $startTime - $endTime")
+            // 1. Pobieramy listę (zamiast samego count), aby móc ją ręcznie przefiltrować
+            val response = client.from("leady_stolarze")
+                .select(Columns.raw("id, ostatnia_wizyta")) {
+                    filter {
+                        eq("handlowiec", handlowiecId.trim())
+                        // Usuwamy gte/lte stąd, bo i tak nie działały poprawnie
+                    }
+                }.decodeList<VisitResponse>() // Musisz mieć prosty model VisitResponse
 
-            val response = client.from("leady_stolarze").select {
-                filter {
-                    eq("handlowiec", handlowiecId.trim())
-                    gte("ostatnia_wizyta", startTime)
-                    lte("ostatnia_wizyta", endTime)
-                    // Opcjonalnie: eq("czy_odwiedzony", true)
-                }
-                count(io.github.jan.supabase.postgrest.query.Count.EXACT)
-            }
+            // 2. Filtrujemy w Kotlinie po dacie (ignorując czas, tylko RRRR-MM-DD)
+            val filteredCount = response.filter { visit ->
+                val visitDate = visit.ostatniaWizyta?.take(10) ?: ""
+                visitDate >= startDate && visitDate <= endDate
+            }.size
 
-            val count = response.countOrNull()?.toInt() ?: 0
-            Log.d("Lacco_Debug_Supabase", "Znaleziono wizyt: $count")
-            count
+            Log.d("Lacco_Debug_Supabase", "Znaleziono wizyt po filtrze ręcznym: $filteredCount")
+            filteredCount
         } catch (e: Exception) {
             Log.e("SupabaseManager", "Błąd getVisitCount: ${e.message}")
             0
