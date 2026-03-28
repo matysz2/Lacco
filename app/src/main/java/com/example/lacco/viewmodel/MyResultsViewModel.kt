@@ -102,16 +102,22 @@ class MyResultsViewModel : ViewModel() {
             }
         }
     }
-
-    // Twoja funkcja pomocnicza (upewnij się, że jest wewnątrz ViewModelu)
     private fun getMonthRange(date: LocalDate): Pair<String, String> {
-        val start = date.withDayOfMonth(1).toString() // LocalDate.toString() zwraca format YYYY-MM-DD
-        val end = date.withDayOfMonth(date.lengthOfMonth()).toString()
+        val today = LocalDate.now()
+        val start = date.withDayOfMonth(1).toString()
+
+        // Logika: Jeśli sprawdzamy obecny miesiąc, zakończ na 'dzisiaj'.
+        // Jeśli sprawdzamy przeszły miesiąc, zakończ na tym samym dniu co dziś (MTD).
+        val end = if (date.month == today.month && date.year == today.year) {
+            today.toString()
+        } else {
+            // Porównanie Month-to-Date dla poprzednich miesięcy
+            val dayToCompare = minOf(today.dayOfMonth, date.lengthOfMonth())
+            date.withDayOfMonth(dayToCompare).toString()
+        }
+
         return Pair(start, end)
     }
-    /**
-     * Precyzyjne obliczanie dynamiki wzrostu (Growth %) i zwracanie statusu.
-     */
     private fun calculateGrowth(currentTurnover: Double, previousTurnover: Double): Pair<String, String> {
         Log.d("Lacco_Growth_Debug", "Current: $currentTurnover, Previous: $previousTurnover")
 

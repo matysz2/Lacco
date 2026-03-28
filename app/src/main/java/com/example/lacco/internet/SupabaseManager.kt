@@ -628,22 +628,7 @@ object SupabaseManager {
      * Liczy wizyty u stolarzy w danym okresie.
      * Zakładam istnienie tabeli 'wizyty_log' (jeśli jej nie masz, podaj nazwę tabeli wizyt)
      */
-    private fun getMonthRange(date: LocalDate): Pair<String, String> {
-        val today = LocalDate.now()
-        val start = date.withDayOfMonth(1).toString()
 
-        // Logika: Jeśli sprawdzamy obecny miesiąc, zakończ na 'dzisiaj'.
-        // Jeśli sprawdzamy przeszły miesiąc, zakończ na tym samym dniu co dziś (MTD).
-        val end = if (date.month == today.month && date.year == today.year) {
-            today.toString()
-        } else {
-            // Porównanie Month-to-Date dla poprzednich miesięcy
-            val dayToCompare = minOf(today.dayOfMonth, date.lengthOfMonth())
-            date.withDayOfMonth(dayToCompare).toString()
-        }
-
-        return Pair(start, end)
-    }
 
     suspend fun getVisitCount(handlowiecId: String, startDate: String, endDate: String): Int {
         return try {
