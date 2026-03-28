@@ -44,6 +44,7 @@ class MyResultsActivity : AppCompatActivity() {
     private lateinit var tvPreviousMonthName: TextView
     private lateinit var tvBestClient: TextView
     private lateinit var tvTopProduct: TextView
+    private lateinit var tvMoMStatus: TextView
 
     // Formatowanie waluty i liczb (PLN / kg)
     private val currencyFormat = NumberFormat.getCurrencyInstance(Locale("pl", "PL"))
@@ -86,6 +87,7 @@ class MyResultsActivity : AppCompatActivity() {
         tvTopProduct = findViewById(R.id.tvTopProduct)
         tvVisitsCurrent = findViewById(R.id.tvVisitsCurrent)
         tvVisitedCompaniesList = findViewById(R.id.tvVisitedCompaniesList)
+        tvMoMStatus = findViewById(R.id.tvMoMStatus)
     }
 
     private fun setupToolbar() {
@@ -116,22 +118,28 @@ class MyResultsActivity : AppCompatActivity() {
                 tvTotalMass.text = "${numberFormat.format(it.totalMass)} kg"
                 tvVisitsCurrent.text = it.visitCount.toString()
 
-                // Obsługa trendu (procenty obliczone w ViewModel)
+                // --- LOGIKA TRENDU I STATUSU ---
                 val trend = it.growthPercentage ?: "0.0%"
+                val status = it.statusText ?: "Brak zmian" // Tekst z ViewModelu
                 val isNegative = trend.contains("-")
 
-                tvTrendIndicator.text = if (isNegative) "▼ $trend" else "▲ $trend"
+                // Główny wskaźnik trendu (ten ze strzałką)
+                tvTrendIndicator.text = trend
                 tvTrendIndicator.setTextColor(ContextCompat.getColor(this,
                     if (isNegative) R.color.red_700 else R.color.green_700))
 
-                tvMoMResult.text = "Zmiana o $trend względem ubiegłego miesiąca."
+                // Dynamiczna karta MoM (Porównanie miesiąc do miesiąca)
+                tvMoMStatus.text = status
+                tvMoMStatus.setTextColor(ContextCompat.getColor(this,
+                    if (isNegative) R.color.red_700 else R.color.green_700))
+
+                tvMoMResult.text = "Twój wynik jest o $trend ${if (isNegative) "niższy" else "wyższy"} niż w poprzednim miesiącu."
 
                 // Odświeżenie pasków postępu
                 val goals = viewModel.userGoals.value
                 updateGoals(it.totalTurnover, it.totalMass, goals?.financialGoal ?: 0.0, goals?.volumeGoal ?: 0.0)
             }
         }
-
         // Obserwowanie celów
         viewModel.userGoals.observe(this) { goals ->
             goals?.let {

@@ -8,7 +8,8 @@ data class SalesSummary(
     val totalTurnover: Double = 0.0,
     val totalMass: Double = 0.0,
     val visitCount: Int = 0,
-    val growthPercentage: String? = null // Dodano pole dla dynamiki
+    val growthPercentage: String? = null, // Dodano pole dla dynamiki
+    val statusText: String? = null // TO POLE MUSI TU BYĆ
 )
 
 @Serializable

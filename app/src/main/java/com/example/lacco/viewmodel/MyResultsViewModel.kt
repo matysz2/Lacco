@@ -64,14 +64,15 @@ class MyResultsViewModel : ViewModel() {
                 val currentSummary = SupabaseManager.getSalesSummary(userId, currentStart, currentEnd)
                 val prevSummary = SupabaseManager.getSalesSummary(userId, prevStart, prevEnd)
 
-                // Obliczanie dynamiki (Growth)
-                val growthString = calculateGrowth(currentSummary.totalTurnover, prevSummary.totalTurnover)
+                // Obliczanie dynamiki (Growth) i statusu
+                val (growthString, statusText) = calculateGrowth(currentSummary.totalTurnover, prevSummary.totalTurnover)
 
                 Log.d("Lacco_Final_Check", "MARZEC: ${currentSummary.totalTurnover} | LUTY: ${prevSummary.totalTurnover}")
 
                 // Publikacja danych do UI
                 _currentMonthSalesSummary.postValue(currentSummary.copy(
-                    growthPercentage = growthString
+                    growthPercentage = growthString,
+                    statusText = statusText 
                 ))
                 _previousMonthSalesSummary.postValue(prevSummary)
 
@@ -109,25 +110,34 @@ class MyResultsViewModel : ViewModel() {
         return Pair(start, end)
     }
     /**
-     * Precyzyjne obliczanie dynamiki wzrostu (Growth %).
+     * Precyzyjne obliczanie dynamiki wzrostu (Growth %) i zwracanie statusu.
      */
-    private fun calculateGrowth(currentTurnover: Double, previousTurnover: Double): String {
-        // LOGUJEMY CO WPADA DO ŚRODKA
+    private fun calculateGrowth(currentTurnover: Double, previousTurnover: Double): Pair<String, String> {
         Log.d("Lacco_Growth_Debug", "Current: $currentTurnover, Previous: $previousTurnover")
 
+        var statusText = "Brak zmian" // Domyślny status
+
         if (previousTurnover <= 0.0) {
-            return if (currentTurnover > 0.0) "+100%" else "0,0%"
+            statusText = if (currentTurnover > 0.0) "Wzrost" else "Brak zmian"
+            return Pair(if (currentTurnover > 0.0) "▲ +100%" else "0,0%", statusText)
         }
 
         val growth = ((currentTurnover - previousTurnover) / previousTurnover) * 100
 
-        // Jeśli różnica jest mniejsza niż 0.1, a nie jest zerem,
-        // formatowanie %.1f może zaokrąglić to do 0,0%
-        if (growth > 0 && growth < 0.1) return "+0,1%"
-        if (growth < 0 && growth > -0.1) return "-0,1%"
+        val formattedGrowth: String
+        if (growth > 0 && growth < 0.1) {
+            formattedGrowth = "+0,1%"
+            statusText = "Wzrost"
+        } else if (growth < 0 && growth > -0.1) {
+            formattedGrowth = "-0,1%"
+            statusText = "Spadek"
+        } else {
+            val sign = if (growth > 0) "+" else ""
+            formattedGrowth = String.format(Locale("pl", "PL"), "%s%.1f%%", sign, growth)
+            statusText = if (growth > 0) "Wzrost" else if (growth < 0) "Spadek" else "Brak zmian"
+        }
 
-        val sign = if (growth > 0) "+" else ""
-
-        return String.format(Locale("pl", "PL"), "%s%.1f%%", sign, growth)
+        val finalGrowthString = if (growth > 0) "▲ $formattedGrowth" else "▼ $formattedGrowth"
+        return Pair(finalGrowthString, statusText)
     }
 }
